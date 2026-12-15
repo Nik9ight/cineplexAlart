@@ -1,0 +1,104 @@
+"""Dashboard integration tests with a local database and no background workers."""
+from dataclasses import replace
+from unittest.mock import Mock
+
+import pytest
+from apscheduler.schedulers.background import BackgroundScheduler
+from fastapi.testclient import TestClient
+
+from app import catalog, main, telegram
+from app.db import Database
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    settings = replace(
+        main.settings, admin_token="control", telegram_bot_token="fake", telegram_admin_id=123456,
+        telegram_alerts=True, check_minutes=1, known_branches=["SKS Tower", "Bashundhara City"],
+        primary_keyword="bashundhara", movie_title="Original", movie_key="original",
+        movie_url=catalog.MOVIE_URL + "original-film",
+    )
+    db = Database(str(tmp_path / "tracker.db"))
+    db.init()
+    scheduler = BackgroundScheduler()
+    scheduler.add_job(main.job, "interval", minutes=1, id="check", next_run_time=None)
+    monkeypatch.setattr(main, "settings", settings)
+    monkeypatch.setattr(main, "db", db)
+    monkeypatch.setattr(main, "scheduler", scheduler)
+    # Skip the lifespan so tests never start polling Telegram or checking shows.
+    session = TestClient(main.app, headers={"X-Admin-Token": "control"})
+    yield session
+    session.close()
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "catalog"), ("POST", "movies/test"), ("DELETE", "movies/original"),
+    ("GET", "branches"), ("PUT", "settings"), ("POST", "test-telegram"),
+])
+def test_admin_required(client, method, path, monkeypatch):
+    client.headers.clear()
+    url = "/api/admin/" + path
+    assert client.request(method, url, json={"check_minutes": 2}).status_code == 401
+    monkeypatch.setattr(main, "settings", replace(main.settings, admin_token=""))
+    assert client.request(method, url, json={"check_minutes": 2}).status_code == 403
+    assert not main.db.preferences()
+
+
+def test_catalog_and_legacy_movie_keys(client, monkeypatch):
+    film = catalog.Film("New Film", catalog.MOVIE_URL + "new-film", "Coming soon")
+    monkeypatch.setattr(catalog, "listings", lambda *args: [film])
+    monkeypatch.setattr(catalog, "lookup", lambda slug: film)
+    assert client.get("/api/admin/catalog").json()[0]["slug"] == "new-film"
+    main.db.record_notification("original", "SKS Tower", "telegram:123456", "url", True)
+    assert client.post("/api/admin/movies/new-film").is_success
+    assert client.post("/api/admin/movies/new-film").status_code == 409
+    assert client.delete("/api/admin/movies/original").is_success
+    assert client.delete("/api/admin/movies/original").status_code == 409
+    status = client.get("/api/status").json()
+    assert [m["movie_key"] for m in status["movies"]] == ["new-film"]
+    assert status["alerts_sent"] == 1
+    assert main.db.already_sent("original", "SKS Tower", "telegram:123456")
+    assert client.delete("/api/admin/movies/new-film").is_success
+    assert client.get("/api/status").json()["movies"] == []
+
+
+def test_monitoring_settings(client, monkeypatch):
+    monkeypatch.setattr(telegram, "branch_names", lambda s: s.known_branches)
+    url = "/api/admin/settings"
+    for value in (0, 1441, 1.5, True):
+        assert client.put(url, json={"check_minutes": value}).status_code == 422
+    for branches, primary in [([], ""), (["Unknown"], "Unknown"), (["SKS Tower"], "Other")]:
+        assert client.put(url, json={"known_branches": branches, "primary_keyword": primary}).status_code == 400
+    assert not main.db.preferences()
+    assert client.put(url, json={"check_minutes": 5}).is_success
+    assert main.scheduler.get_job("check").trigger.interval.total_seconds() == 300
+    assert client.put(url, json={"known_branches": ["SKS Tower"], "primary_keyword": "SKS Tower"}).is_success
+    status = client.get("/api/status").json()
+    assert status["interval_minutes"] == 5
+    assert status["branches_watched"] == ["SKS Tower"]
+    assert status["primary_branch"] == "SKS Tower"
+
+
+def test_telegram_controls_only_use_configured_admin(client, monkeypatch):
+    send = Mock()
+    monkeypatch.setattr(telegram, "send_message", send)
+    assert client.put("/api/admin/settings", json={"telegram_alerts": False}).is_success
+    assert not client.get("/api/status").json()["telegram_enabled"]
+    assert client.post("/api/admin/test-telegram", json={"chat_id": 999}).is_success
+    assert send.call_args.args[:2] == ("fake", 123456)
+    monkeypatch.setattr(main, "settings", replace(main.settings, telegram_admin_id=None))
+    assert client.post("/api/admin/test-telegram").status_code == 400
+    assert client.put("/api/admin/settings", json={"telegram_alerts": True}).status_code == 400
+    assert send.call_count == 1
+
+
+def test_public_activity_hides_private_data(client):
+    main.db.record_scan(main.settings, error="private scan error")
+    main.db.record_notification("original", "SKS Tower", "telegram:123456", "url", True)
+    main.db.record_notification("original", "SKS Tower", "hidden@example.org", "url", False,
+                                error="private SMTP error")
+    client.headers.clear()
+    response = client.get("/api/status")
+    assert response.json()["checks"][0]["title"] == "Original"
+    assert response.json()["alerts_sent"] == 1
+    assert all(secret not in response.text for secret in ("private", "123456", "hidden@example.org"))

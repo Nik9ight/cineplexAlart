@@ -152,10 +152,22 @@ progress, repeat the last command after a few seconds.
 The AWS browser terminal doesn't forward ports to your PC. For the optional
 dashboard, start the PowerShell tunnel in step 2 and open
 [the dashboard](http://127.0.0.1:8000) on your PC.
-Enter the `ADMIN_TOKEN` and choose **Unlock**. For email, **add a recipient**
-and use **Send test email** to confirm delivery. **Check now** scans every watched movie.
-Select a film above the banner to see its branch availability, links and alert history.
-You can close SSH after setup. Repeat step 2 whenever you need the dashboard.
+The overview refreshes every 10 seconds. Choose **Unlock admin**, enter the
+`ADMIN_TOKEN` from `/etc/star-cineplex.env`, then select **Unlock**.
+
+- **Overview** shows availability and booking links for the selected movie.
+  Use **Check now** to scan the entire watchlist immediately.
+- **Watchlist** → **Add movie** lets you search the Star Cineplex catalog,
+  filter by release status and choose **Track**. Use **View branches** to
+  inspect a movie or the trash icon to stop tracking it.
+- **Activity** filters recent checks, alerts and failures by movie.
+- **Settings** lets you change the check interval, choose branches and a
+  primary branch, manage email recipients, and send test alerts. Pausing
+  Telegram alerts leaves the private admin bot available for commands.
+
+Dashboard and Telegram changes use the same saved preferences. Choose
+**Lock admin** to clear the token from this tab before closing SSH.
+Repeat step 2 whenever you need the dashboard.
 
 ### 6. Update an existing installation
 

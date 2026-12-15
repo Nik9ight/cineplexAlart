@@ -30,6 +30,7 @@ class ScanResult:
     poster_url: str | None = None
     page_url: str | None = None
     branches: list[BranchResult] = field(default_factory=list)
+    backdrop_url: str | None = None
 
 
 def _norm(text: str) -> str:
@@ -221,7 +222,8 @@ def _scan_storefront(s: Settings, client: httpx.Client, slug: str) -> ScanResult
         branch.detail = f"{show['date']} {show['time']} (Dhaka) · {show['availableSeats']} seats"
 
     branches = sorted(results.values(), key=lambda b: (not b.is_primary, b.name))
-    return ScanResult(True, movie.get("posterUrl"), s.movie_url, branches)
+    return ScanResult(True, movie.get("posterUrl"), s.movie_url, branches,
+                      movie.get("backdropUrl") or movie.get("bannerUrl"))
 
 
 def scan(s: Settings, client: httpx.Client | None = None) -> ScanResult:

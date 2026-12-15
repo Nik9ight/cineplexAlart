@@ -1,79 +1,93 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Star Cineplex Ticket Tracker</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Star Cineplex · Ticket Tracker</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
 </head>
 <body>
-<header class="top">
-  <div class="brand"><span class="dot"></span>STAR CINEPLEX <b>TICKET TRACKER</b></div>
-  <div class="pulse" id="pulse">Connecting…</div>
-</header>
-
-<main>
-  <nav id="watchlist" aria-label="Watchlist" hidden></nav>
-  <section id="banner" class="banner wait">
-    <div class="banner-title" id="bannerTitle">Checking…</div>
-    <div class="banner-sub" id="bannerSub"></div>
-  </section>
-
-  <section class="hero">
-    <div class="poster" id="poster"></div>
-    <div class="hero-info">
-      <p class="eyebrow">Now tracking</p>
-      <h1 id="movieTitle">Loading…</h1>
-      <div class="stats">
-        <div class="stat"><label>Last checked</label><div id="lastChecked">—</div></div>
-        <div class="stat"><label>Next check</label><div id="nextCheck">—</div><small id="countdown"></small></div>
-        <div class="stat"><label>Interval</label><div id="interval">—</div></div>
-        <div class="stat"><label>Alert emails</label><div id="rcount">—</div></div>
+  <header>
+    <div class="wrap top">
+      <a href="#overview" class="brand" aria-label="Star Cineplex Ticket Tracker home">
+        <svg viewBox="0 0 44 44" width="42" height="42" aria-hidden="true">
+          <g transform="rotate(-14 22 22)">
+            <path fill="#ff3b48" d="M6 7h32q4 0 4 4v6a5 5 0 0 0 0 10v6q0 4-4 4H6q-4 0-4-4v-6a5 5 0 0 0 0-10v-6q0-4 4-4"/>
+            <path d="m22 11 3.2 7 7.7.9-5.7 5.4 1.6 7.6-6.8-3.8-6.8 3.8 1.6-7.6-5.7-5.4 7.7-.9Z" fill="white"/>
+          </g>
+        </svg>
+        <span>Star Cineplex<small>Ticket Tracker</small></span>
+      </a>
+      <nav aria-label="Main">
+        <a href="#overview"><i data-icon="grid"></i>Overview</a>
+        <a href="#watchlist"><i data-icon="film"></i>Watchlist</a>
+        <a href="#activity"><i data-icon="activity"></i>Activity</a>
+        <a href="#settings"><i data-icon="settings"></i>Settings</a>
+      </nav>
+      <div class="access">
+        <span id="pulse" class="status">Connecting</span>
+        <button id="auth" class="btn" data-action="auth">Unlock admin</button>
       </div>
-      <a id="officialLink" class="btn ghost" target="_blank" rel="noopener" hidden>Official movie page ↗</a>
     </div>
-  </section>
-
-  <section>
-    <h2>Branches</h2>
-    <div class="grid" id="branches"></div>
-  </section>
-
-  <section class="two">
-    <div class="card">
-      <h2>Notification history</h2>
-      <div id="history" class="history"><p class="muted">No alerts sent yet.</p></div>
-    </div>
-    <div class="card" id="adminCard">
-      <h2>Alert emails</h2>
-      <div class="row">
-        <input id="token" type="password" placeholder="Admin token" autocomplete="off">
-        <button class="btn" id="unlock">Unlock</button>
+  </header>
+  <main class="wrap">
+    <div class="page-head">
+      <div><h1 id="pageTitle">Dashboard</h1><p id="subtitle">Loading tracker status…</p></div>
+      <div class="actions" id="pageActions">
+        <button class="btn" id="checkNow" data-action="check"><i data-icon="refresh"></i>Check now</button>
+        <button class="btn accent" data-action="add"><i data-icon="plus"></i>Add movie</button>
       </div>
-      <div id="adminPanel" hidden>
-        <div class="row">
-          <input id="newEmail" type="email" placeholder="name@example.com">
-          <button class="btn red" id="addEmail">Add</button>
+    </div>
+    <div id="warning" class="warning" role="alert" hidden></div>
+    <section id="overview" class="view" aria-label="Overview">
+      <div class="metrics" id="metrics"></div>
+      <div class="columns">
+        <section class="panel feature">
+          <div class="panel-head">
+            <h2>Watchlist <span id="movieCount" class="count">0</span></h2>
+            <div id="movieControls" class="actions"></div>
+          </div>
+          <div id="spotlight"></div>
+          <div id="availability"></div>
+        </section>
+        <aside class="stack">
+          <section class="panel">
+            <div class="panel-head"><h2>Alert channels</h2><a class="link" href="#settings">Manage<i data-icon="right"></i></a></div>
+            <div id="channels"></div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><h2>Recent activity</h2><a href="#activity" class="link">View all<i data-icon="right"></i></a></div>
+            <div id="recent"></div>
+          </section>
+        </aside>
+      </div>
+    </section>
+    <section class="view panel" id="watchlist" hidden aria-label="My watchlist"></section>
+    <section class="view panel" id="activity" hidden aria-label="Activity">
+      <div class="panel-head filters">
+        <div class="segments" id="filters">
+          <button data-filter="all" aria-pressed="true">All</button>
+          <button data-filter="checks">Checks</button>
+          <button data-filter="alerts">Alerts</button>
+          <button data-filter="errors">Failures</button>
         </div>
-        <ul id="emails" class="emails"></ul>
-        <div class="row">
-          <button class="btn ghost" id="checkNow">Check now</button>
-          <button class="btn ghost" id="testMail">Send test email</button>
-        </div>
+        <select id="activityMovie" aria-label="Filter by movie"></select>
       </div>
-      <p class="muted" id="adminMsg"></p>
+      <div id="history"></div>
+    </section>
+    <section id="settings" class="view columns" hidden aria-label="Admin settings"></section>
+    <footer><span>Star Cineplex Ticket Tracker</span><span>Developed by <b>MD.Ariful Islam</b></span></footer>
+  </main>
+  <dialog id="modal" aria-labelledby="modalTitle">
+    <div class="panel-head">
+      <h2 id="modalTitle"></h2>
+      <button class="square" data-action="close" aria-label="Close"><i data-icon="x"></i></button>
     </div>
-  </section>
-</main>
-
-<footer>
-  <div class="developer-credit">
-    <span>Developed by</span>
-    <span class="developer-name">MD.Ariful Islam</span>
-  </div>
-</footer>
-<script src="/static/app.js"></script>
+    <div id="modalBody"></div>
+    <p id="formError" role="alert" hidden></p>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
 </body>
 </html>

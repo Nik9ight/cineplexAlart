@@ -112,6 +112,7 @@ class Database:
         message = error or ("OK" if found else "Movie not found on the site")
         snapshot = {
             "poster_url": result.poster_url if result else None,
+            "backdrop_url": result.backdrop_url if result else None,
             "page_url": result.page_url if result else None,
             "found_on_site": found, "branches": branches,
             "any_live": any(b["status"] == "LIVE" and b["booking_url"] for b in branches),
@@ -138,6 +139,19 @@ class Database:
         ]
 
     # ---- notifications ----
+    def sent_count(self):
+        with self.conn() as c:
+            return c.execute("SELECT COUNT(*) FROM notifications WHERE ok=1").fetchone()[0]
+
+    def recent_checks(self, limit=30):
+        with self.conn() as c:
+            rows = c.execute("SELECT checked_at, ok, message FROM checks ORDER BY id DESC LIMIT ?",
+                             (limit,)).fetchall()
+        # Report the title and outcome, never internal exception details.
+        return [{"checked_at": r["checked_at"], "ok": bool(r["ok"]),
+                 "title": r["message"].partition(" — ")[0] if " — " in (r["message"] or "") else None}
+                for r in rows]
+
     def already_sent(self, movie_key, branch, recipient) -> bool:
         with self.conn() as c:
             r = c.execute(

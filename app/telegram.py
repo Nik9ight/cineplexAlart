@@ -169,35 +169,13 @@ class Bot:
         return self.base.watched(self.db.preferences())
 
     def change_movie(self, action: str, film: Film) -> str:
-        records = [m.movie_record() for m in self.watched()]
-        existing = next((r for r in records if Film(r["movie_title"], r["movie_url"]).slug == film.slug), None)
-        record = existing or film.record()
-        if not existing:
-            # Legacy installations used a title-derived key, which may differ from the slug.
-            prefs = self.db.preferences()
-            prefs.pop("watchlist", None)
-            original = self.base.with_preferences(prefs)
-            if Film(original.movie_title, original.movie_url).slug == film.slug:
-                record["movie_key"] = original.movie_key
-            if any(r["movie_key"] == record["movie_key"] for r in records):
-                return "That movie conflicts with an existing watchlist entry."
-        if action == "remove":
-            if not existing:
-                return "That movie is no longer on your watchlist."
-            records.remove(existing)
-            film = Film(existing["movie_title"], existing["movie_url"])
-        elif action == "first":
-            if existing:
-                records.remove(existing)
-            records.insert(0, record)
-        elif existing:
-            return "Already tracking this movie."
-        else:
-            records.append(record)
-        if not self.configure({"watchlist": records}):
-            return "A check is running. Try again in a moment."
+        try:
+            if not self.configure(lambda prefs: catalog.edit_watchlist(self.base, prefs, action, film)):
+                return "A check is running. Try again in a moment."
+        except ValueError as exc:
+            return str(exc)
         verb = "Removed" if action == "remove" else "Tracking"
-        return f"{verb} {film.title}. {len(records)} on your watchlist."
+        return f"{verb} {film.title}. {len(self.watched())} on your watchlist."
 
     def browse(self, cmd: str, arg: str) -> Menu | str:
         label = catalog.SECTIONS[cmd]

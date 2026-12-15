@@ -30,6 +30,7 @@ class Film:
     status: str = ""
     release: str = ""
     alternate: str = ""
+    poster_url: str | None = None
 
     @property
     def slug(self):
@@ -53,7 +54,8 @@ class Film:
             release = ("BD release " if local else "Release ") + day.strftime("%d %b %Y")
         except ValueError:
             pass
-        return cls(title, MOVIE_URL + slug, status, release, item["title"].get("bn") or "")
+        return cls(title, MOVIE_URL + slug, status, release, item["title"].get("bn") or "",
+                   item.get("posterUrl"))
 
 
 def lookup(arg: str) -> Film:
@@ -63,6 +65,30 @@ def lookup(arg: str) -> Film:
     if film.slug != slug:
         raise ValueError("Could not verify that movie.")
     return film
+
+
+def edit_watchlist(base, preferences, action: str, film: Film) -> dict:
+    """Compute a single change against the latest list, under the shared check lock."""
+    records = [m.movie_record() for m in base.watched(preferences)]
+    existing = next((r for r in records if Film(r["movie_title"], r["movie_url"]).slug == film.slug), None)
+    if action == "remove":
+        if not existing:
+            raise ValueError("That movie is no longer on your watchlist.")
+        records.remove(existing)
+    else:
+        if existing and action != "first":
+            raise ValueError("Already tracking this movie.")
+        if existing:
+            records.remove(existing)
+        record = existing or film.record()
+        # Preserve the original title-derived key for installations predating the watchlist.
+        original = base.with_preferences({k: v for k, v in preferences.items() if k != "watchlist"})
+        if Film(original.movie_title, original.movie_url).slug == film.slug:
+            record["movie_key"] = original.movie_key
+        if any(r["movie_key"] == record["movie_key"] for r in records):
+            raise ValueError("That movie conflicts with an existing watchlist entry.")
+        records.insert(0 if action == "first" else len(records), record)
+    return {"watchlist": records}
 
 
 def listings(command: str, query: str) -> list[Film]:
