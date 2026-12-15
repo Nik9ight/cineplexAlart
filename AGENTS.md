@@ -33,7 +33,7 @@ Use four spaces for Python, `snake_case` for functions and variables, and `Pasca
 
 Name pytest files `test_*.py` and functions `test_*`. Use HTML samples for parser tests. For monitoring tests, pass fake scan and send functions to `run_check` and use a temporary SQLite database.
 
-Cover sold-out links, primary-branch ordering, and retries after SMTP failures. Verify that repeated checks send only one successful alert per movie, branch, and recipient. No coverage threshold is configured.
+Cover sold-out links, primary-branch ordering, and retries after SMTP failures. Verify that repeated checks send only one successful alert per movie, branch, recipient, and date preference. No coverage threshold is configured.
 
 ## Commit & Pull Request Guidelines
 

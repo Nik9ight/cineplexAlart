@@ -67,7 +67,7 @@ def show(**changes):
     }
 
 
-def storefront(shows, seat_status=200):
+def storefront(shows, seat_status=200, settings=SETTINGS):
     def respond(request):
         if request.url.path == "/catalog/api/movies/avengers-doomsday":
             return httpx.Response(200, json={
@@ -91,7 +91,45 @@ def storefront(shows, seat_status=200):
         return httpx.Response(seat_status)
 
     with httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=True) as client:
-        return scan(SETTINGS, client)
+        return scan(settings, client)
+
+
+def test_preferred_date_filters_before_link_selection():
+    earlier = show(id="must-not-fetch")
+    day = (datetime.now(ZoneInfo("Asia/Dhaka")).date() + timedelta(days=3)).isoformat()
+    selected = replace(SETTINGS, preferred_date=day, timezone="America/New_York")
+    assert not storefront([earlier], settings=selected).branches[0].booking_url
+    target = show(date=day)
+    branch = storefront([earlier, target], seat_status=403, settings=selected).branches[0]
+    assert branch.status == "LIVE" and day in branch.detail
+    assert branch.booking_url.endswith("/shows/show-1/seats")
+    sold_out = show(date=day, availableSeats=0)
+    assert not storefront([earlier, sold_out], settings=selected).branches[0].booking_url
+
+
+def test_old_alerts_and_each_date_remain_deduplicated(tmp_path):
+    db = Database(str(tmp_path / "existing.db"))
+    with db.conn() as c:
+        c.executescript("""
+            CREATE TABLE notifications (
+                id INTEGER PRIMARY KEY, movie_key TEXT, branch TEXT, recipient TEXT,
+                booking_url TEXT, ok INTEGER, error TEXT, sent_at TEXT);
+            CREATE UNIQUE INDEX uniq_sent ON notifications(movie_key,branch,recipient) WHERE ok=1;
+        """)
+        c.execute("INSERT INTO notifications(movie_key,branch,recipient,ok) VALUES(?,?,?,1)",
+                  (SETTINGS.movie_key, "Bashundhara City", "user@example.org"))
+    db.init()
+    db.add_recipient("user@example.org")
+    sent = []
+    def deliver(movie, recipient, branches):
+        sent.append(movie.preferred_date)
+
+    for day in (None, "2099-01-01", "2099-01-02", "2099-01-01", None):
+        db.init()
+        movie = replace(SETTINGS, preferred_date=day)
+        run_check(db, movie, lambda s: storefront([show(date=day or "2099-01-01")], settings=s), deliver)
+    assert sent == ["2099-01-01", "2099-01-02"]
+    assert db.sent_count() == 3
 
 
 @pytest.mark.parametrize("changes", [

@@ -122,6 +122,9 @@ p, small, .muted, time { color:var(--muted) }
 .empty .btn { margin-top:14px; color:white }
 #watchlist .poster, .catalog .poster { width:54px; border-radius:5px }
 #watchlist h3 { font-size:16px }
+.date-choice { margin:4px 0; font-size:13px; text-decoration:underline; text-underline-offset:3px }
+.scene .date-choice { color:#fff; margin:0 0 8px }
+input[type=date] { color-scheme:dark }
 #watchlist .row { margin:0 22px; padding:18px 0 }
 .filters { flex-wrap:wrap }
 .segments { gap:4px; flex-wrap:wrap }

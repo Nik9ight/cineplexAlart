@@ -187,7 +187,9 @@ def _scan_storefront(s: Settings, client: httpx.Client, slug: str) -> ScanResult
 
     # Show times are local to the cinema, independent of the dashboard timezone.
     now = datetime.now(ZoneInfo("Asia/Dhaka"))
-    selling = [x for x in shows if x["movieId"] == movie["id"] and _selling_online(x, now)]
+    selling = [x for x in shows if x["movieId"] == movie["id"]
+               and (not s.preferred_date or x["date"] == s.preferred_date)
+               and _selling_online(x, now)]
     venues = {}
     if selling:
         data = client.get(f"{STOREFRONT}/catalog/api/venues").raise_for_status().json()
@@ -249,6 +251,8 @@ def scan(s: Settings, client: httpx.Client | None = None) -> ScanResult:
         movie_path = re.fullmatch(r"/movies/([a-z0-9-]+)/?", page.path)
         if page.hostname in {"starcineplex.com", "www.starcineplex.com"} and movie_path:
             return _scan_storefront(s, client, movie_path[1])
+        if s.preferred_date:
+            raise ValueError("The HTML listing cannot verify show dates.")
 
         candidates: list[str] = []
 

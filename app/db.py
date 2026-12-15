@@ -20,14 +20,12 @@ CREATE TABLE IF NOT EXISTS notifications (
     movie_key TEXT NOT NULL,
     branch TEXT NOT NULL,
     recipient TEXT NOT NULL,
+    preferred_date TEXT NOT NULL DEFAULT '',
     booking_url TEXT,
     ok INTEGER NOT NULL,
     error TEXT,
     sent_at TEXT NOT NULL
 );
--- Duplicate protection: only ONE successful alert per movie + branch + recipient.
-CREATE UNIQUE INDEX IF NOT EXISTS uniq_sent
-    ON notifications(movie_key, branch, recipient) WHERE ok = 1;
 CREATE TABLE IF NOT EXISTS checks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     checked_at TEXT NOT NULL,
@@ -63,6 +61,13 @@ class Database:
     def init(self):
         with self.conn() as c:
             c.executescript(SCHEMA)
+            # Legacy deliveries belong to the unrestricted (any date) preference.
+            c.execute("BEGIN IMMEDIATE")
+            if "preferred_date" not in {r["name"] for r in c.execute("PRAGMA table_info(notifications)")}:
+                c.execute("ALTER TABLE notifications ADD COLUMN preferred_date TEXT NOT NULL DEFAULT ''")
+            c.execute("CREATE UNIQUE INDEX IF NOT EXISTS uniq_sent_by_date "
+                      "ON notifications(movie_key, branch, recipient, preferred_date) WHERE ok = 1")
+            c.execute("DROP INDEX IF EXISTS uniq_sent")
 
     # ---- meta ----
     def preferences(self) -> dict:
@@ -77,9 +82,10 @@ class Database:
             if reset_scan:
                 c.execute("DELETE FROM movie_scans")
             elif "watchlist" in preferences:
-                keys = {m["movie_key"] for m in preferences["watchlist"]}
-                for row in c.execute("SELECT movie_key FROM movie_scans").fetchall():
-                    if row["movie_key"] not in keys:
+                dates = {m["movie_key"]: m.get("preferred_date") for m in preferences["watchlist"]}
+                for row in c.execute("SELECT movie_key,snapshot FROM movie_scans").fetchall():
+                    key = row["movie_key"]
+                    if key not in dates or dates[key] != json.loads(row["snapshot"]).get("preferred_date"):
                         c.execute("DELETE FROM movie_scans WHERE movie_key=?", (row["movie_key"],))
 
     # ---- recipients ----
@@ -111,6 +117,7 @@ class Database:
         found = bool(result and result.movie_found)
         message = error or ("OK" if found else "Movie not found on the site")
         snapshot = {
+            "preferred_date": movie.preferred_date,
             "poster_url": result.poster_url if result else None,
             "backdrop_url": result.backdrop_url if result else None,
             "page_url": result.page_url if result else None,
@@ -131,7 +138,7 @@ class Database:
             scans = {r["movie_key"]: json.loads(r["snapshot"])
                      for r in c.execute("SELECT movie_key,snapshot FROM movie_scans")}
         return [
-            {"movie_key": m.movie_key, "title": m.movie_title,
+            {"movie_key": m.movie_key, "title": m.movie_title, "preferred_date": m.preferred_date,
              "poster_url": None, "page_url": m.movie_url, "found_on_site": False,
              "branches": [], "any_live": False, "last_checked": None,
              "last_check_ok": None, "last_check_message": None, **scans.get(m.movie_key, {})}
@@ -152,21 +159,21 @@ class Database:
                  "title": r["message"].partition(" — ")[0] if " — " in (r["message"] or "") else None}
                 for r in rows]
 
-    def already_sent(self, movie_key, branch, recipient) -> bool:
+    def already_sent(self, movie_key, branch, recipient, preferred_date=None) -> bool:
         with self.conn() as c:
             r = c.execute(
                 "SELECT 1 FROM notifications WHERE movie_key=? AND branch=? "
-                "AND recipient=? AND ok=1",
-                (movie_key, branch, recipient.lower()),
+                "AND recipient=? AND preferred_date=? AND ok=1",
+                (movie_key, branch, recipient.lower(), preferred_date or ""),
             ).fetchone()
         return r is not None
 
-    def record_notification(self, movie_key, branch, recipient, url, ok, error=None):
+    def record_notification(self, movie_key, branch, recipient, url, ok, error=None, preferred_date=None):
         with self.conn() as c:
             c.execute(
                 "INSERT OR IGNORE INTO notifications"
-                "(movie_key,branch,recipient,booking_url,ok,error,sent_at) VALUES(?,?,?,?,?,?,?)",
-                (movie_key, branch, recipient.lower(), url, int(ok), error, now_iso()),
+                "(movie_key,branch,recipient,booking_url,ok,error,sent_at,preferred_date) VALUES(?,?,?,?,?,?,?,?)",
+                (movie_key, branch, recipient.lower(), url, int(ok), error, now_iso(), preferred_date or ""),
             )
 
     def list_notifications(self, limit=50):

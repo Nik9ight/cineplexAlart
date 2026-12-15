@@ -125,6 +125,7 @@ def status():
     j = scheduler.get_job("check")
     return {
         "movies": movies,
+        "dhaka_today": catalog.dhaka_today(),
         "movie": {k: first.get(k) for k in ("title", "poster_url", "page_url", "found_on_site")},
         "any_live": any(m["any_live"] for m in movies),
         "branches": first.get("branches", []),
@@ -223,10 +224,20 @@ def list_films():
             for f in fetch_listing(catalog.listings, "/movies", "")]
 
 
+class MovieDate(BaseModel):
+    preferred_date: str | None
+
+
 @admin.post("/movies/{slug}")
-def track_movie(slug: str):
+def track_movie(slug: str, body: MovieDate | None = None):
     movie = fetch_listing(catalog.lookup, slug)
-    return save(lambda prefs: catalog.edit_watchlist(settings, prefs, "add", movie))
+    day = body.preferred_date if body else None
+    return save(lambda prefs: catalog.edit_watchlist(settings, prefs, "add", movie, day))
+
+
+@admin.put("/movies/{movie_key}/date")
+def update_movie_date(movie_key: str, body: MovieDate):
+    return save(lambda prefs: catalog.set_date(settings, prefs, movie_key, body.preferred_date))
 
 
 @admin.delete("/movies/{movie_key}")

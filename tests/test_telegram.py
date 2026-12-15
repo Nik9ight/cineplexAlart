@@ -242,6 +242,26 @@ def callback(data, uid=123456):
             "message": {"message_id": 44, "chat": {"type": "private", "id": uid}}}
 
 
+def test_private_date_commands(config, monkeypatch):
+    s, db = config
+    monkeypatch.setattr(httpx, "get", mock_catalog)
+    monkeypatch.setattr(telegram.catalog, "dhaka_today", lambda: "2026-12-15")
+    bot = telegram.Bot(s, db, main.job, main.configure)
+    assert "2026-12-17" in bot.command("/addmovie", "film-1 2026-12-17")
+    assert "2026-12-17" in bot.command("/watchlist", "").text
+    bot.handle(message("/date film-1 any", user=123))
+    assert bot.watched()[1].preferred_date == "2026-12-17"
+    assert "future" in bot.command("/date", "film-1 2026-12-14")
+    assert "2026-12-18" in bot.command("/date", "film-1 2026-12-18")
+    assert "2026-12-18" in bot.command("/status", "")
+    bot.command("/movie", "film-1")
+    bot.command("/addmovie", "film-2")
+    restarted = telegram.Bot(s, Database(db.path), main.job, main.configure)
+    assert [m.preferred_date for m in restarted.watched()] == ["2026-12-18", None, None]
+    assert "Any date" in restarted.command("/date", "film-1 any")
+    assert restarted.watched()[0].preferred_date is None
+
+
 def test_browse_search_and_paging(config, monkeypatch):
     s, db = config
     calls = []

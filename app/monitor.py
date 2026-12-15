@@ -28,7 +28,7 @@ def run_check(db: Database, s: Settings, scan_fn=default_scan, send_fn=None) -> 
     if s.telegram_enabled:
         recipients.insert(0, f"telegram:{s.telegram_admin_id}")
     for recipient in recipients:
-        pending = [b for b in live if not db.already_sent(s.movie_key, b.name, recipient)]
+        pending = [b for b in live if not db.already_sent(s.movie_key, b.name, recipient, s.preferred_date)]
         if not pending:
             continue
         is_telegram = recipient.startswith("telegram:") and "@" not in recipient
@@ -43,5 +43,6 @@ def run_check(db: Database, s: Settings, scan_fn=default_scan, send_fn=None) -> 
             error = "Telegram delivery failed" if is_telegram else str(e)[:200]
             log.error("Alert delivery failed: %s", error)
         for b in pending:
-            db.record_notification(s.movie_key, b.name, recipient, b.booking_url, error is None, error)
+            db.record_notification(s.movie_key, b.name, recipient, b.booking_url, error is None, error,
+                                   preferred_date=s.preferred_date)
     return {"ok": True, "live": [b.name for b in live], "sent": sent}

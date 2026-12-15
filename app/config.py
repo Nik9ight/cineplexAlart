@@ -51,6 +51,7 @@ class Settings:
     telegram_bot_token: str = field(default="", repr=False)
     telegram_admin_id: int | None = None
     telegram_alerts: bool = True
+    preferred_date: str | None = None
 
     @property
     def telegram_enabled(self) -> bool:
@@ -63,14 +64,16 @@ class Settings:
         if preferences.get("watchlist"):
             first = preferences["watchlist"][0]
             changes.update(movie_title=first["movie_title"], movie_url=first["movie_url"],
-                           movie_key=first["movie_key"], movie_tokens=_tokens(first["movie_title"]))
+                           movie_key=first["movie_key"], movie_tokens=_tokens(first["movie_title"]),
+                           preferred_date=first.get("preferred_date"))
         elif "movie_title" in changes:
             changes["movie_tokens"] = _tokens(changes["movie_title"])
             changes["movie_key"] = "-".join(changes["movie_tokens"])
         return replace(self, **changes)
 
     def movie_record(self) -> dict:
-        return {"movie_title": self.movie_title, "movie_url": self.movie_url, "movie_key": self.movie_key}
+        return {"movie_title": self.movie_title, "movie_url": self.movie_url,
+                "movie_key": self.movie_key, "preferred_date": self.preferred_date}
 
     def watched(self, preferences: dict) -> list["Settings"]:
         current = self.with_preferences(preferences)
@@ -79,7 +82,8 @@ class Settings:
             return [current]
         return [
             replace(current, movie_title=m["movie_title"], movie_url=m["movie_url"],
-                    movie_key=m["movie_key"], movie_tokens=_tokens(m["movie_title"]))
+                    movie_key=m["movie_key"], movie_tokens=_tokens(m["movie_title"]),
+                    preferred_date=m.get("preferred_date"))
             for m in preferences["watchlist"]
         ]
 

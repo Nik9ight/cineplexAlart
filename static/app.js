@@ -7,6 +7,7 @@ const paths = {
   activity: "M2 12h5l3-9 4 18 3-9h5",
   settings: "M3 6h4m4 0h10M3 18h10m4 0h4M3 12h12m4 0h2M11 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM19 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM17 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
   plus: "M12 4v16M4 12h16",
+  calendar: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4M17 3v4M3 10h18M8 15h2",
   refresh: "M21 4v6h-6M3 20v-6h6M4 9a8.4 8.4 0 0 1 14-3l3 4M20 15a8.4 8.4 0 0 1-14 3l-3-4",
   lock: "M5 10h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM7 10V7a5 5 0 0 1 10 0v3M12 14v3",
   pin: "M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
@@ -95,7 +96,12 @@ async function load() {
   }
 }
 
+const datePassed = m => m.preferred_date && m.preferred_date < state.dhaka_today;
+const dateButton = m => `<button class="link date-choice" data-action="date" data-key="${esc(m.movie_key)}"
+  aria-label="Edit show date for ${esc(m.title)}">${icon("calendar")}${esc(m.preferred_date || "Any date")}</button>`;
+
 function badge(m) {
+  if (datePassed(m)) return pill("Date passed", "wait");
   if (!m.last_checked) return pill("Checking…");
   if (m.last_check_ok === false) return pill("Check failed", "bad");
   if (m.any_live) return pill("Tickets live", "good");
@@ -138,7 +144,7 @@ function render() {
   if (view === "activity") return renderHistory();
   if (view === "watchlist") {
     fill("watchlist", movies.map(m => `<div class="row">
-      ${poster(m)}<div class="copy"><h3>${esc(m.title)}</h3><small>Checked ${fmt(m.last_checked)}</small></div>
+      ${poster(m)}<div class="copy"><h3>${esc(m.title)}</h3>${dateButton(m)}<small>Checked ${fmt(m.last_checked)}</small></div>
       ${badge(m)}<div class="actions">
       <button class="btn" data-action="view" data-key="${esc(m.movie_key)}">View branches ${icon("right")}</button>
       ${removeButton(m)}</div></div>`).join("") || empty("film", "No movies tracked. Choose Add movie to begin."));
@@ -185,14 +191,15 @@ function renderMovie(m) {
     return;
   }
   const available = m.branches.filter(b => b.status === "LIVE").length;
-  const text = !m.last_checked ? "Waiting for the first scan." : m.last_check_ok === false ?
+  const text = datePassed(m) ? "Choose another date to resume alerts." :
+    !m.last_checked ? "Waiting for the first scan." : m.last_check_ok === false ?
     "Could not verify availability. The next scan will retry." :
     available ? `Tickets available at ${available} of ${m.branches.length} branches.` :
     `No bookable shows at ${m.branches.length} watched branches.`;
   fill("spotlight", `<div class="scene">
     ${link(m.backdrop_url) ? `<img class="backdrop" alt="" src="${link(m.backdrop_url)}">` : ""}
     ${poster(m)}
-    <div class="copy">${badge(m)}<h2>${esc(m.title)}</h2><p>${text}</p>
+    <div class="copy">${badge(m)}<h2>${esc(m.title)}</h2>${dateButton(m)}<p>${text}</p>
       <div class="actions">${link(m.page_url) ? `<a class="btn" href="${link(m.page_url)}" target="_blank" rel="noopener">
       Official page ${icon("external")}</a>` : ""}${removeButton(m)}</div>
     </div></div>`);
@@ -225,7 +232,7 @@ function events() {
     const movie = state.movies.find(m => m.movie_key === n.movie_key)?.title || n.movie_key;
     return { kind: "alerts", date: n.sent_at, ok: n.ok, movie,
       title: (n.recipient === "Telegram" ? "Telegram" : "Email") + (n.ok ? " alert sent" : " alert failed"),
-      detail: movie + " · " + n.branch + (n.recipient === "Telegram" ? "" : " · " + n.recipient) };
+      detail: [movie, n.preferred_date, n.branch, n.recipient === "Telegram" ? "" : n.recipient].filter(Boolean).join(" · ") };
   });
   return [...alerts, ...checks].sort((a, b) => b.date.localeCompare(a.date));
 }
@@ -342,6 +349,10 @@ function renderCatalog() {
       ${watched ? "Tracking" : icon("plus") + " Track"}</button></div>`;
   }).join("") || empty("film", "No matching movies.");
 }
+const dateField = (value = "") => `<label class="field">Preferred show date (Dhaka, optional)
+  <input type="date" name="preferred_date" min="${esc(state.dhaka_today)}" value="${esc(value)}">
+  </label>`;
+
 async function openCatalog() {
   show("Add movie", '<p>Loading the Star Cineplex catalog…</p>', "loading");
   const films = await request("/api/admin/catalog");
@@ -349,7 +360,7 @@ async function openCatalog() {
   catalog = films;
   show("Add movie", `<div class="line"><input type="search" id="search" aria-label="Search movies" placeholder="Search movies…">
     <select id="listing" aria-label="Release status"><option value="">All movies</option><option>Now showing</option>
-    <option>Coming soon</option></select></div><div class="catalog" id="results"></div>`, "catalog");
+    <option>Coming soon</option></select></div>${dateField()}<div class="catalog" id="results"></div>`, "catalog");
   $("search").oninput = $("listing").onchange = renderCatalog;
   renderCatalog();
 }
@@ -395,10 +406,22 @@ async function perform(action, target) {
     case "add": return openCatalog();
     case "track": {
       const slug = target.dataset.slug;
-      await request("/api/admin/movies/" + encodeURIComponent(slug), "POST");
+      const field = $("modalForm").elements.preferred_date;
+      if (!field.reportValidity()) return;
+      await request("/api/admin/movies/" + encodeURIComponent(slug), "POST", { preferred_date: field.value || null });
       selected = slug;
       return afterChange("Movie added to your watchlist.");
     }
+    case "date":
+      pending = movie.movie_key;
+      return show("Edit show date", `<h3>${esc(movie.title)}</h3>
+        <p>Only shows on this date will trigger alerts. Leave it blank for any date.</p>
+        ${dateField(movie.preferred_date)}
+        <button class="link" type="button" data-action="clear-date">Use any date</button>
+        ${confirmButtons("Save date")}`, "date");
+    case "clear-date":
+      $("modalForm").elements.preferred_date.value = "";
+      return;
     case "remove": {
       pending = movie.movie_key;
       return show("Stop tracking?", `<p>Remove <b>${esc(movie.title)}</b> from the watchlist? Your alert history will be kept.</p>
@@ -440,6 +463,10 @@ async function submit(form) {
       if (next) return next();
       return feedback("Admin unlocked.");
     }
+    case "date":
+      await request("/api/admin/movies/" + encodeURIComponent(pending) + "/date", "PUT",
+        { preferred_date: data.get("preferred_date") || null });
+      return afterChange("Show date saved.");
     case "remove":
       await request("/api/admin/movies/" + encodeURIComponent(pending), "DELETE");
       return afterChange("Movie removed.");

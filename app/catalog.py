@@ -1,8 +1,9 @@
 """Star Cineplex's active public catalog, shared by Telegram listing commands."""
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -67,7 +68,35 @@ def lookup(arg: str) -> Film:
     return film
 
 
-def edit_watchlist(base, preferences, action: str, film: Film) -> dict:
+def dhaka_today() -> str:
+    return datetime.now(ZoneInfo("Asia/Dhaka")).date().isoformat()
+
+
+def validate_date(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        if date.fromisoformat(value).isoformat() != value:
+            raise ValueError
+    except ValueError:
+        raise ValueError("Use a valid show date in YYYY-MM-DD format.") from None
+    if value < dhaka_today():
+        raise ValueError("Choose today or a future date in Dhaka.")
+    return value
+
+
+def set_date(base, preferences, movie_key: str, value: str | None) -> dict:
+    records = [m.movie_record() for m in base.watched(preferences)]
+    for record in records:
+        if record["movie_key"] == movie_key:
+            if value is not None and not SLUG.fullmatch(record["movie_url"]):
+                raise ValueError("Show dates require a Star Cineplex movie URL.")
+            record["preferred_date"] = validate_date(value)
+            return {"watchlist": records}
+    raise ValueError("That movie is no longer on your watchlist.")
+
+
+def edit_watchlist(base, preferences, action: str, film: Film, preferred_date: str | None = None) -> dict:
     """Compute a single change against the latest list, under the shared check lock."""
     records = [m.movie_record() for m in base.watched(preferences)]
     existing = next((r for r in records if Film(r["movie_title"], r["movie_url"]).slug == film.slug), None)
@@ -81,6 +110,8 @@ def edit_watchlist(base, preferences, action: str, film: Film) -> dict:
         if existing:
             records.remove(existing)
         record = existing or film.record()
+        if preferred_date is not None:
+            record["preferred_date"] = validate_date(preferred_date)
         # Preserve the original title-derived key for installations predating the watchlist.
         original = base.with_preferences({k: v for k, v in preferences.items() if k != "watchlist"})
         if Film(original.movie_title, original.movie_url).slug == film.slug:

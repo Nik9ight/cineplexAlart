@@ -33,6 +33,7 @@ def client(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("method,path", [
     ("GET", "catalog"), ("POST", "movies/test"), ("DELETE", "movies/original"),
+    ("PUT", "movies/original/date"),
     ("GET", "branches"), ("PUT", "settings"), ("POST", "test-telegram"),
 ])
 def test_admin_required(client, method, path, monkeypatch):
@@ -60,6 +61,30 @@ def test_catalog_and_legacy_movie_keys(client, monkeypatch):
     assert main.db.already_sent("original", "SKS Tower", "telegram:123456")
     assert client.delete("/api/admin/movies/new-film").is_success
     assert client.get("/api/status").json()["movies"] == []
+
+
+def test_movie_date_edit_is_isolated_and_clears_stale_results(client, monkeypatch):
+    film = catalog.Film("New Film", catalog.MOVIE_URL + "new-film")
+    monkeypatch.setattr(catalog, "lookup", lambda slug: film)
+    monkeypatch.setattr(catalog, "dhaka_today", lambda: "2026-12-15")
+    url = "/api/admin/movies/new-film"
+    assert client.post(url, json={"preferred_date": "2026-12-15"}).is_success
+    original, new = main.settings.watched(main.db.preferences())
+    assert original.preferred_date is None and new.preferred_date == "2026-12-15"
+    for movie in (original, new):
+        main.db.record_scan(movie)
+    for day in ("2026-12-14", "2026-02-29", "20261222", "tomorrow", ""):
+        assert client.put(url + "/date", json={"preferred_date": day}).status_code == 409
+    assert client.put(url + "/date", json={}).status_code == 422
+    assert main.db.preferences()["watchlist"][1]["preferred_date"] == "2026-12-15"
+    assert client.put(url + "/date", json={"preferred_date": "2026-12-18"}).is_success
+    original, new = client.get("/api/status").json()["movies"]
+    assert original["last_checked"] and original["preferred_date"] is None
+    assert new["last_checked"] is None and new["preferred_date"] == "2026-12-18"
+    assert main.scheduler.get_job("check").next_run_time is not None
+    assert client.put(url + "/date", json={"preferred_date": None}).is_success
+    assert client.get("/api/status").json()["movies"][1]["preferred_date"] is None
+    assert client.put("/api/admin/movies/missing/date", json={"preferred_date": None}).status_code == 409
 
 
 def test_monitoring_settings(client, monkeypatch):
