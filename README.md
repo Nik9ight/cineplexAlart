@@ -8,7 +8,10 @@ availability. Tickets can open between checks. Network and delivery delays can a
 The tracker reads the public movie and show data that Star Cineplex loads in the
 browser. It checks the movie, branch, sale status, online seat allocation, remaining
 seats, Dhaka showtime and online sales cutoff. It then opens the official seat link
-without reserving seats. **Bashundhara City** appears first in alerts.
+without reserving seats. If the website denies the tracker access to that seat
+page (HTTP 403), confirmed online inventory still triggers an alert. The alert
+marks the seat page as unverified so you can open it in your browser.
+Your primary branch appears first in alerts.
 
 ## Run on AWS EC2
 

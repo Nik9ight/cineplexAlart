@@ -18,9 +18,10 @@ def build_message(s: Settings, to: str, branches) -> EmailMessage:
     rows = []
     for b in branches:
         star = " [PRIMARY]" if b.is_primary else ""
-        lines.append(f"- {b.name}{star}\n  Book: {b.booking_url}\n")
+        lines.append(f"- {b.name}{star}\n  {b.detail}\n  Book: {b.booking_url}\n")
         rows.append(
             f"<li><b>{escape(b.name)}{' (PRIMARY)' if b.is_primary else ''}</b><br>"
+            f"{escape(b.detail)}<br>"
             f'<a href="{escape(b.booking_url)}">Open official booking page</a></li>')
     lines.append("Book fast - shows can sell out in minutes.")
     msg.set_content("\n".join(lines))

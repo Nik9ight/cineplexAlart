@@ -9,7 +9,7 @@ from .scraper import scan as default_scan
 log = logging.getLogger("monitor")
 
 
-def run_check(db: Database, s: Settings, scan_fn=default_scan, send_fn=notifier.send_alert) -> dict:
+def run_check(db: Database, s: Settings, scan_fn=default_scan, send_fn=None) -> dict:
     try:
         result = scan_fn(s)
     except Exception as e:  # noqa: BLE001  (site down, timeout, layout change...)
@@ -22,7 +22,9 @@ def run_check(db: Database, s: Settings, scan_fn=default_scan, send_fn=notifier.
     live = [b for b in result.branches if b.status == "LIVE" and b.booking_url]
     live.sort(key=lambda b: (not b.is_primary, b.name))  # Bashundhara City first
     sent = 0
-    recipients = db.list_recipients()
+    recipients = db.list_recipients() if s.smtp_configured or send_fn is not None else []
+    if send_fn is None:
+        send_fn = notifier.send_alert
     if s.telegram_enabled:
         recipients.insert(0, f"telegram:{s.telegram_admin_id}")
     for recipient in recipients:

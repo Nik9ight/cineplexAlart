@@ -8,7 +8,7 @@ import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi.testclient import TestClient
 
-from app import main
+from app import main, notifier, telegram
 from app.config import load_settings
 from app.db import Database
 from app.monitor import run_check
@@ -83,10 +83,14 @@ def storefront(shows, seat_status=200):
             }])
         if request.url.path == "/shows/broken/seats":
             return httpx.Response(404)
+        if request.url.path == "/shows/redirect/seats":
+            return httpx.Response(302, headers={"Location": "/login"})
+        if request.url.path == "/login":
+            return httpx.Response(403)
         assert request.url.path == "/shows/show-1/seats"
         return httpx.Response(seat_status)
 
-    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+    with httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=True) as client:
         return scan(SETTINGS, client)
 
 
@@ -101,10 +105,42 @@ def test_unbookable_show_never_triggers_alert(changes):
     assert all(b.status != "LIVE" and b.booking_url is None for b in result.branches)
 
 
-def test_seat_link_required():
-    result = storefront([show()], seat_status=503)
+@pytest.mark.parametrize("status", [404, 503])
+def test_seat_link_required(status):
+    result = storefront([show()], seat_status=status)
     assert result.branches[0].status == "NOT_LIVE"
     assert result.branches[0].booking_url is None
+
+
+def test_forbidden_seat_page_still_alerts_once_for_confirmed_sales(tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "tracker.db"))
+    db.init()
+    db.add_recipient("test@example.org")
+    settings = replace(SETTINGS, telegram_bot_token="dummy", telegram_admin_id=123456,
+                       telegram_alerts=True, smtp_user="")
+    messages = []
+    monkeypatch.setattr(telegram, "send_message", lambda token, uid, text: messages.append(text))
+    result = storefront([show()], seat_status=403)
+    for _ in range(2):
+        run_check(db, settings, lambda s: result)
+    assert len(messages) == 1
+    assert "Seat page unverified (HTTP 403)" in messages[0]
+    assert "https://starcineplex.com/shows/show-1/seats" in messages[0]
+    assert len(db.list_notifications()) == 1  # SMTP is disabled
+    assert db.already_sent(settings.movie_key, "Bashundhara City", "telegram:123456")
+    email = notifier.build_message(settings, "test@example.org", result.branches[:1])
+    assert "HTTP 403" in email.get_body(preferencelist=("plain",)).get_content()
+    assert "HTTP 403" in email.get_body(preferencelist=("html",)).get_content()
+
+
+def test_forbidden_seat_page_does_not_override_inventory():
+    result = storefront([show(availableSeats=0), show(status="Scheduled")], seat_status=403)
+    assert all(b.status != "LIVE" for b in result.branches)
+
+
+def test_forbidden_redirect_is_not_a_valid_seat_link():
+    result = storefront([show(id="redirect")])
+    assert result.branches[0].status == "NOT_LIVE"
 
 
 def test_earliest_link_broken_uses_next_show():

@@ -211,15 +211,21 @@ def _scan_storefront(s: Settings, client: httpx.Client, slug: str) -> ScanResult
         attempts[branch.name] = attempts.get(branch.name, 0) + 1
         url = urljoin(s.movie_url, f"/shows/{show['id']}/seats")
         try:
-            response = client.get(url).raise_for_status()
-            if response.url.path.rstrip("/") != urlparse(url).path:
+            response = client.get(url)
+            if str(response.url).rstrip("/") != url:
                 raise ValueError("Seat link redirected away from the show")
+            # The website can deny EC2 access even while the inventory API
+            # confirms online sales. Keep the official link for the user's browser.
+            if response.status_code != 403:
+                response.raise_for_status()
         except (httpx.HTTPError, ValueError) as exc:
             branch.detail = f"Link failed verification ({exc})"
             continue
         branch.status = "LIVE"
         branch.booking_url = url
         branch.detail = f"{show['date']} {show['time']} (Dhaka) · {show['availableSeats']} seats"
+        if response.status_code == 403:
+            branch.detail += " · Seat page unverified (HTTP 403)"
 
     branches = sorted(results.values(), key=lambda b: (not b.is_primary, b.name))
     return ScanResult(True, movie.get("posterUrl"), s.movie_url, branches,
