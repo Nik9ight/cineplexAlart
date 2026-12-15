@@ -1,0 +1,22 @@
+[Unit]
+Description=Star Cineplex ticket tracker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=star-cineplex
+StateDirectoryMode=0700
+WorkingDirectory=/opt/star-cineplex
+EnvironmentFile=/etc/star-cineplex.env
+Environment=DB_PATH=/var/lib/star-cineplex/tracker.db PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/env /opt/star-cineplex/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=always
+RestartSec=10
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

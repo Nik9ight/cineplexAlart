@@ -1,0 +1,28 @@
+
+services:
+  - type: web
+    name: star-cineplex-ticket-tracker
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DB_PATH
+        value: /tmp/tracker.db
+      - key: MOVIE_TITLE
+        value: "Avengers: Doomsday"
+      - key: MOVIE_URL
+        value: "https://starcineplex.com/movies/avengers-doomsday"
+      - key: KNOWN_BRANCHES
+        value: "Bashundhara City,SKS Tower,Shimanto Shambhar"
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: ADMIN_TOKEN
+        generateValue: true

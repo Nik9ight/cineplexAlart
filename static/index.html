@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Star Cineplex Ticket Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="dot"></span>STAR CINEPLEX <b>TICKET TRACKER</b></div>
+  <div class="pulse" id="pulse">Connecting…</div>
+</header>
+
+<main>
+  <section id="banner" class="banner wait">
+    <div class="banner-title" id="bannerTitle">Checking…</div>
+    <div class="banner-sub" id="bannerSub"></div>
+  </section>
+
+  <section class="hero">
+    <div class="poster" id="poster"><span>AVENGERS<br>DOOMSDAY</span></div>
+    <div class="hero-info">
+      <p class="eyebrow">Now tracking</p>
+      <h1 id="movieTitle">Avengers: Doomsday</h1>
+      <div class="stats">
+        <div class="stat"><label>Last checked</label><div id="lastChecked">—</div></div>
+        <div class="stat"><label>Next check</label><div id="nextCheck">—</div><small id="countdown"></small></div>
+        <div class="stat"><label>Interval</label><div id="interval">—</div></div>
+        <div class="stat"><label>Alert emails</label><div id="rcount">—</div></div>
+      </div>
+      <a id="officialLink" class="btn ghost" target="_blank" rel="noopener" hidden>Official movie page ↗</a>
+    </div>
+  </section>
+
+  <section>
+    <h2>Branches</h2>
+    <div class="grid" id="branches"></div>
+  </section>
+
+  <section class="two">
+    <div class="card">
+      <h2>Notification history</h2>
+      <div id="history" class="history"><p class="muted">No alerts sent yet.</p></div>
+    </div>
+    <div class="card" id="adminCard">
+      <h2>Alert emails</h2>
+      <div class="row">
+        <input id="token" type="password" placeholder="Admin token" autocomplete="off">
+        <button class="btn" id="unlock">Unlock</button>
+      </div>
+      <div id="adminPanel" hidden>
+        <div class="row">
+          <input id="newEmail" type="email" placeholder="name@example.com">
+          <button class="btn red" id="addEmail">Add</button>
+        </div>
+        <ul id="emails" class="emails"></ul>
+        <div class="row">
+          <button class="btn ghost" id="checkNow">Check now</button>
+          <button class="btn ghost" id="testMail">Send test email</button>
+        </div>
+      </div>
+      <p class="muted" id="adminMsg"></p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="developer-credit">
+    <span>Developed by</span>
+    <span class="developer-name">MD.Ariful Islam</span>
+  </div>
+</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>
