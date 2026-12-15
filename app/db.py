@@ -11,13 +11,9 @@ CREATE TABLE IF NOT EXISTS recipients (
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS branch_status (
-    branch TEXT PRIMARY KEY,
-    is_primary INTEGER NOT NULL DEFAULT 0,
-    status TEXT NOT NULL,
-    booking_url TEXT,
-    detail TEXT,
-    updated_at TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS movie_scans (
+    movie_key TEXT PRIMARY KEY,
+    snapshot TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -69,30 +65,22 @@ class Database:
             c.executescript(SCHEMA)
 
     # ---- meta ----
-    def set_meta(self, key, value):
-        with self.conn() as c:
-            c.execute(
-                "INSERT INTO meta(key,value) VALUES(?,?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (key, value),
-            )
-
-    def get_meta(self, key, default=None):
-        with self.conn() as c:
-            r = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
-        return r["value"] if r else default
-
     def preferences(self) -> dict:
-        return json.loads(self.get_meta("preferences", "{}"))
+        with self.conn() as c:
+            row = c.execute("SELECT value FROM meta WHERE key='preferences'").fetchone()
+        return json.loads(row["value"]) if row else {}
 
     def save_preferences(self, preferences: dict, reset_scan: bool):
         with self.conn() as c:
             c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('preferences',?)",
                       (json.dumps(preferences),))
             if reset_scan:
-                c.execute("DELETE FROM branch_status")
-                c.execute("DELETE FROM meta WHERE key IN ('movie_found','poster_url','page_url')")
-                c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('awaiting_scan','1')")
+                c.execute("DELETE FROM movie_scans")
+            elif "watchlist" in preferences:
+                keys = {m["movie_key"] for m in preferences["watchlist"]}
+                for row in c.execute("SELECT movie_key FROM movie_scans").fetchall():
+                    if row["movie_key"] not in keys:
+                        c.execute("DELETE FROM movie_scans WHERE movie_key=?", (row["movie_key"],))
 
     # ---- recipients ----
     def add_recipient(self, email: str) -> bool:
@@ -113,44 +101,41 @@ class Database:
                 "SELECT email FROM recipients WHERE active=1 ORDER BY created_at")]
 
     # ---- scan results ----
-    def save_scan(self, branches, movie_found: bool, poster_url, page_url):
+    def record_scan(self, movie, result=None, error=None):
         ts = now_iso()
+        branches = []
+        if result:
+            for b in sorted(result.branches, key=lambda b: (not b.is_primary, b.name)):
+                branches.append({"branch": b.name, "is_primary": b.is_primary, "status": b.status,
+                                 "booking_url": b.booking_url, "detail": b.detail, "updated_at": ts})
+        found = bool(result and result.movie_found)
+        message = error or ("OK" if found else "Movie not found on the site")
+        snapshot = {
+            "poster_url": result.poster_url if result else None,
+            "page_url": result.page_url if result else None,
+            "found_on_site": found, "branches": branches,
+            "any_live": any(b["status"] == "LIVE" and b["booking_url"] for b in branches),
+            "last_checked": ts, "last_check_ok": error is None, "last_check_message": message,
+        }
         with self.conn() as c:
-            for b in branches:
-                c.execute(
-                    "INSERT OR REPLACE INTO branch_status(branch,is_primary,status,booking_url,detail,updated_at)"
-                    " VALUES(?,?,?,?,?,?)",
-                    (b.name, int(b.is_primary), b.status, b.booking_url, b.detail, ts),
-                )
-        self.set_meta("movie_found", "1" if movie_found else "0")
-        if poster_url:
-            self.set_meta("poster_url", poster_url)
-        if page_url:
-            self.set_meta("page_url", page_url)
-
-    def list_branches(self):
-        with self.conn() as c:
-            rows = c.execute(
-                "SELECT * FROM branch_status ORDER BY is_primary DESC, branch"
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def log_check(self, ok: bool, message: str = ""):
-        with self.conn() as c:
-            c.execute("DELETE FROM meta WHERE key='awaiting_scan'")
-            c.execute(
-                "INSERT INTO checks(checked_at,ok,message) VALUES(?,?,?)",
-                (now_iso(), int(ok), message),
-            )
+            c.execute("INSERT OR REPLACE INTO movie_scans(movie_key,snapshot) VALUES(?,?)",
+                      (movie.movie_key, json.dumps(snapshot)))
+            c.execute("INSERT INTO checks(checked_at,ok,message) VALUES(?,?,?)",
+                      (ts, int(error is None), f"{movie.movie_title} — {message}"))
             c.execute("DELETE FROM checks WHERE id NOT IN "
                       "(SELECT id FROM checks ORDER BY id DESC LIMIT 500)")
 
-    def last_check(self):
+    def movie_statuses(self, movies):
         with self.conn() as c:
-            r = c.execute("SELECT * FROM checks WHERE NOT EXISTS "
-                          "(SELECT 1 FROM meta WHERE key='awaiting_scan') "
-                          "ORDER BY id DESC LIMIT 1").fetchone()
-        return dict(r) if r else None
+            scans = {r["movie_key"]: json.loads(r["snapshot"])
+                     for r in c.execute("SELECT movie_key,snapshot FROM movie_scans")}
+        return [
+            {"movie_key": m.movie_key, "title": m.movie_title,
+             "poster_url": None, "page_url": m.movie_url, "found_on_site": False,
+             "branches": [], "any_live": False, "last_checked": None,
+             "last_check_ok": None, "last_check_message": None, **scans.get(m.movie_key, {})}
+            for m in movies
+        ]
 
     # ---- notifications ----
     def already_sent(self, movie_key, branch, recipient) -> bool:

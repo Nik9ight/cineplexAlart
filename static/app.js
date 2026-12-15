@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
 let state = null;
+let selectedMovie = null;
 let token = sessionStorage.getItem("adminToken") || "";
 
 const fmt = (iso, tz) => iso ? new Intl.DateTimeFormat("en-GB", {
@@ -21,8 +22,37 @@ async function load() {
   } catch { $("pulse").textContent = "Server unreachable — retrying…"; }
 }
 
+function renderWatchlist(movies) {
+  const nav = $("watchlist");
+  nav.hidden = movies.length < 2;
+  const items = movies.map(m => {
+    const label = m.any_live ? "Tickets live" : m.last_check_ok === false ? "Check failed"
+      : m.last_checked ? "Not live yet" : "Checking…";
+    return `<button class="btn" data-key="${esc(m.movie_key)}" aria-pressed="${m.movie_key === selectedMovie}">
+      <span>${esc(m.title)}</span><small class="${m.any_live ? "available" : ""}">${label}</small></button>`;
+  }).join("");
+  if (nav.dataset.items !== items) {
+    nav.innerHTML = items;
+    nav.dataset.items = items;
+  }
+}
+
+$("watchlist").onclick = event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  selectedMovie = button.dataset.key;
+  render();
+  $("watchlist").querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+};
+
 function render() {
-  const s = state, tz = s.timezone;
+  const movies = state.movies;
+  const movie = movies.find(m => m.movie_key === selectedMovie) || movies[0];
+  selectedMovie = movie?.movie_key ?? null;
+  renderWatchlist(movies);
+  const s = { ...state, ...movie, movie: movie || state.movie }, tz = s.timezone;
+  document.querySelector(".hero").hidden = !movie;
+  $("branches").parentElement.hidden = !movie;
   $("movieTitle").textContent = s.movie.title;
   const poster = $("poster");
   if (!s.movie.poster_url) {
@@ -47,10 +77,14 @@ function render() {
   if (s.movie.page_url) link.href = s.movie.page_url;
 
   const b = $("banner");
-  if (s.last_check_ok === false) {
+  if (!movie) {
+    b.className = "banner wait";
+    $("bannerTitle").textContent = "Your watchlist is empty";
+    $("bannerSub").textContent = "Send /movies to your Telegram bot and choose a film to track.";
+  } else if (s.last_check_ok === false) {
     b.className = "banner err";
     $("bannerTitle").textContent = "Check failed";
-    $("bannerSub").textContent = (s.last_check_message || "") + " — previous results may be outdated.";
+    $("bannerSub").textContent = (s.last_check_message || "") + " — availability is unknown.";
   } else if (s.any_live) {
     b.className = "banner live";
     $("bannerTitle").textContent = "TICKETS ARE LIVE";
@@ -73,7 +107,8 @@ function render() {
       ${x.status === "LIVE" && x.booking_url ? `<a class="btn go" target="_blank" rel="noopener" href="${esc(x.booking_url)}">Book now ↗</a>` : ""}
     </div>`).join("") : '<p class="muted">First check is running…</p>';
 
-  $("history").innerHTML = s.notifications.length ? s.notifications.map(n => `
+  const history = s.notifications.filter(n => n.movie_key === selectedMovie);
+  $("history").innerHTML = history.length ? history.map(n => `
     <div class="h-item ${n.ok ? "" : "fail"}">
       <b>${esc(n.branch)} → ${esc(n.recipient)}</b>
       <small>${n.ok ? "Sent" : "Failed: " + esc(n.error)} · ${fmt(n.sent_at, tz)}</small>
@@ -111,7 +146,7 @@ $("emails").onclick = async (ev) => {
 $("checkNow").onclick = async () => {
   $("adminMsg").textContent = "Checking the official site…";
   try { const r = await api("/api/check-now", { method: "POST" });
-    $("adminMsg").textContent = r.ok ? "Check complete." : "Check failed (see banner)."; load(); } catch (e) { $("adminMsg").textContent = e.message; }
+    $("adminMsg").textContent = r.ok ? "Watchlist checked." : "Some checks failed. Review the watchlist."; load(); } catch (e) { $("adminMsg").textContent = e.message; }
 };
 $("testMail").onclick = async () => {
   const to = $("newEmail").value || prompt("Send test email to:"); if (!to) return;

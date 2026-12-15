@@ -1,13 +1,16 @@
 """Telegram Bot API transport and private, owner-only tracker commands."""
 import logging
-import re
+import secrets
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from threading import Event, Thread
 from zoneinfo import ZoneInfo
 
 import httpx
 
+from . import catalog
+from .catalog import Film
 from .config import EMAIL_RE, Settings
 from .db import Database
 from .scraper import STOREFRONT
@@ -17,10 +20,16 @@ log = logging.getLogger(__name__)
 logging.getLogger("httpx").addFilter(lambda record: "api.telegram.org/bot" not in record.getMessage())
 
 HELP = """Star Cineplex tracker
+/movies — browse the active catalog
+/nowshowing or /upcoming — filter by release status
+/search Avengers — search by title
+/watchlist — see or remove tracked movies
+/addmovie avengers-doomsday — add by slug or URL
+/removemovie avengers-doomsday — stop tracking one film
 /status — latest check and booking links
 /check — check now
 /settings — current preferences
-/movie avengers-doomsday — track a film by slug or official URL
+/movie avengers-doomsday — make this the first watched film
 /branches — list available branches
 /branches Bashundhara City, SKS Tower — replace watched branches
 /primary SKS Tower — prioritize a watched branch
@@ -30,7 +39,7 @@ HELP = """Star Cineplex tracker
 /emails — list email recipients
 /addemail name@example.com
 /removeemail name@example.com
-/reset — restore server defaults for tracking and alerts
+/reset — restore the default movie and server preferences
 /help — show commands"""
 
 
@@ -52,15 +61,33 @@ def api(token: str, method: str, **payload):
         raise TelegramError("Telegram request failed") from None
 
 
-def send_message(token: str, chat_id: int, text: str):
+@dataclass
+class Menu:
+    text: str
+    buttons: list
+
+    def payload(self):
+        return {"text": self.text, "reply_markup": {"inline_keyboard": self.buttons},
+                "link_preview_options": {"is_disabled": True}}
+
+
+def send_message(token: str, chat_id: int, text: str | Menu):
+    if isinstance(text, Menu):
+        return api(token, "sendMessage", chat_id=chat_id, **text.payload())
     options = {}
     if text == HELP:
         options["reply_markup"] = {
-            "keyboard": [["/status", "/check"], ["/settings", "/branches"], ["/test", "/help"]],
+            "keyboard": [["/status", "/check"], ["/movies", "/watchlist"], ["/nowshowing", "/upcoming"],
+                         ["/settings", "/branches"], ["/test", "/help"]],
             "resize_keyboard": True,
         }
-    api(token, "sendMessage", chat_id=chat_id, text=text[:4096],
-        link_preview_options={"is_disabled": True}, **options)
+    while text:
+        end = len(text)
+        if end > 4000:
+            end = max(text.rfind("\n\n", 0, 4000), 0) or 4000
+        api(token, "sendMessage", chat_id=chat_id, text=text[:end],
+            link_preview_options={"is_disabled": True}, **options)
+        text = text[end:].lstrip()
 
 
 def send_alert(s: Settings, branches):
@@ -69,18 +96,6 @@ def send_alert(s: Settings, branches):
         label = " ★" if b.is_primary else ""
         lines.append(f"{b.name}{label}\n{b.detail}\n{b.booking_url}")
     send_message(s.telegram_bot_token, s.telegram_admin_id, "\n\n".join(lines))
-
-
-def movie_preferences(arg: str) -> dict:
-    match = re.fullmatch(r"(?:https://(?:www\.)?starcineplex\.com/movies/)?([a-z0-9-]{1,150})/?", arg)
-    if not match:
-        raise ValueError("Use /movie followed by the official movie URL or slug.")
-    slug = match[1]
-    movie = httpx.get(f"{STOREFRONT}/catalog/api/movies/{slug}", timeout=8).raise_for_status().json()
-    title = movie["title"]["en"].strip()
-    if movie["slug"] != slug or not re.search("[A-Za-z0-9]", title):
-        raise ValueError("Could not verify that movie.")
-    return {"movie_title": title, "movie_url": f"https://starcineplex.com/movies/{slug}"}
 
 
 def branch_names(s: Settings) -> list[str]:
@@ -103,18 +118,23 @@ class Bot:
         self.configure = configure
         self.stop = Event()
         self.worker = Thread(target=self.poll, name="telegram", daemon=True)
+        # Bind buttons to the specific set of results the owner saw.
+        self.menus = {}
 
     def poll(self):
         offset = 0
         while not self.stop.is_set():
             try:
                 updates = api(self.base.telegram_bot_token, "getUpdates", offset=offset,
-                              timeout=10, allowed_updates=["message"])
+                              timeout=10, allowed_updates=["message", "callback_query"])
                 for update in updates:
                     if self.stop.is_set():
                         return
                     offset = update["update_id"] + 1
-                    self.handle(update.get("message", {}))
+                    if "callback_query" in update:
+                        self.callback(update["callback_query"])
+                    else:
+                        self.handle(update.get("message", {}))
             except TelegramError as exc:
                 log.warning("Telegram polling or reply failed: %s", exc)
                 self.stop.wait(10)
@@ -145,32 +165,152 @@ class Bot:
                 reply = str(exc)
         send_message(self.base.telegram_bot_token, uid, reply)
 
-    def command(self, cmd: str, arg: str) -> str:
+    def watched(self):
+        return self.base.watched(self.db.preferences())
+
+    def change_movie(self, action: str, film: Film) -> str:
+        records = [m.movie_record() for m in self.watched()]
+        existing = next((r for r in records if Film(r["movie_title"], r["movie_url"]).slug == film.slug), None)
+        record = existing or film.record()
+        if not existing:
+            # Legacy installations used a title-derived key, which may differ from the slug.
+            prefs = self.db.preferences()
+            prefs.pop("watchlist", None)
+            original = self.base.with_preferences(prefs)
+            if Film(original.movie_title, original.movie_url).slug == film.slug:
+                record["movie_key"] = original.movie_key
+            if any(r["movie_key"] == record["movie_key"] for r in records):
+                return "That movie conflicts with an existing watchlist entry."
+        if action == "remove":
+            if not existing:
+                return "That movie is no longer on your watchlist."
+            records.remove(existing)
+            film = Film(existing["movie_title"], existing["movie_url"])
+        elif action == "first":
+            if existing:
+                records.remove(existing)
+            records.insert(0, record)
+        elif existing:
+            return "Already tracking this movie."
+        else:
+            records.append(record)
+        if not self.configure({"watchlist": records}):
+            return "A check is running. Try again in a moment."
+        verb = "Removed" if action == "remove" else "Tracking"
+        return f"{verb} {film.title}. {len(records)} on your watchlist."
+
+    def browse(self, cmd: str, arg: str) -> Menu | str:
+        label = catalog.SECTIONS[cmd]
+        if cmd == "/search":
+            if not arg:
+                return "Enter a title, for example /search Avengers."
+            label = f"Search • {arg[:80]}"
+        if cmd == "/watchlist":
+            films = [Film(m.movie_title, m.movie_url) for m in self.watched()]
+        else:
+            films = catalog.listings(cmd, arg)
+            if not films:
+                return "No movies found. Try /movies or another search."
+        key = secrets.token_hex(6)
+        if len(self.menus) >= 32:
+            self.menus.pop(next(iter(self.menus)))
+        self.menus[key] = (label, films, cmd == "/watchlist")
+        return self.page(key, 0)
+
+    def page(self, key: str, page: int) -> Menu:
+        label, films, only_watched = self.menus[key]
+        watched = {Film(m.movie_title, m.movie_url).slug for m in self.watched()}
+        rows = [(i, f) for i, f in enumerate(films) if not only_watched or f.slug in watched]
+        if not rows:
+            return Menu("Your watchlist is empty. Use /movies to track a film.", [])
+        size = 5
+        pages = (len(rows) + size - 1) // size
+        page = min(page, pages - 1)
+        count = "1 film" if len(rows) == 1 else f"{len(rows)} films"
+        lines = [f"{label} · {count} · {page + 1}/{pages}"]
+        buttons = []
+        for number, (index, film) in enumerate(rows[page * size:(page + 1) * size], 1):
+            active = film.slug in watched
+            details = " · ".join(x for x in (film.status, film.release, "Tracking" if active else "") if x)
+            lines.append(f"{number}. {film.title}\n{details}")
+            action, verb = ("remove", "Remove") if active else ("add", "🔔 Track")
+            buttons.append([
+                {"text": f"{verb} {number}", "callback_data": f"{key}:{action}:{index}:{page}"},
+                {"text": f"View movie {number} ↗", "url": film.url},
+            ])
+        nav = []
+        for target, name in [(page - 1, "‹ Previous"), (page + 1, "Next ›")]:
+            if 0 <= target < pages:
+                nav.append({"text": name, "callback_data": f"{key}:page:0:{target}"})
+        if nav:
+            buttons.append(nav)
+        return Menu("\n\n".join(lines), buttons)
+
+    def callback(self, query: dict):
+        token = self.base.telegram_bot_token
+        uid = self.base.telegram_admin_id
+        message = query.get("message", {})
+        chat = message.get("chat", {})
+        if (not uid or query.get("from", {}).get("id") != uid or chat.get("id") != uid
+                or chat.get("type") != "private" or not message.get("message_id")):
+            return
+        try:
+            key, action, index, page = query.get("data", "").split(":")
+            index, page = int(index), int(page)
+            films = self.menus[key][1]
+            if action not in {"page", "add", "remove"} or not (0 <= index < len(films)) or page < 0:
+                raise ValueError
+        except (ValueError, KeyError):
+            api(token, "answerCallbackQuery", callback_query_id=query["id"],
+                text="This list expired. Use /movies or /watchlist again.")
+            return
+        answer = {} if action == "page" else {"text": self.change_movie(action, films[index])[:180]}
+        api(token, "answerCallbackQuery", callback_query_id=query["id"], **answer)
+        menu = self.page(key, page)
+        if menu.text != message.get("text"):
+            api(token, "editMessageText", chat_id=uid, message_id=message["message_id"], **menu.payload())
+
+    def command(self, cmd: str, arg: str) -> str | Menu:
+        if cmd in catalog.SECTIONS:
+            return self.browse(cmd, arg)
+        if cmd in ("/addmovie", "/movie"):
+            film = catalog.lookup(arg)
+            return self.change_movie("first" if cmd == "/movie" else "add", film)
+        if cmd == "/removemovie":
+            slug = catalog.slug_for(arg)
+            return self.change_movie("remove", Film(slug, catalog.MOVIE_URL + slug))
         s = self.base.with_preferences(self.db.preferences())
         if cmd in ("/start", "/help"):
             return HELP
         if cmd == "/test":
-            return f"Telegram delivery works for {s.movie_title}. Alerts are {'on' if s.telegram_enabled else 'off'}."
+            return f"Telegram delivery works. Alerts are {'on' if s.telegram_enabled else 'off'}."
         if cmd == "/settings":
-            return (f"{s.movie_title}\n{s.movie_url}\nEvery {s.check_minutes} min\n"
+            return (f"Tracking {len(self.watched())} movies • /watchlist\nEvery {s.check_minutes} min\n"
                     f"Branches: {', '.join(s.known_branches)}\nPriority: {s.primary_keyword}\n"
                     f"Telegram alerts: {'on' if s.telegram_enabled else 'off'}\n"
                     f"Email recipients: {len(self.db.list_recipients())}")
         if cmd in ("/check", "/status"):
             if cmd == "/check" and self.check() is None:
                 return "A check is already running. Use /status in a moment."
-            last = self.db.last_check()
-            if not last:
-                return "Waiting for the first check."
-            if not last["ok"]:
-                return "The last check failed. Availability is unknown."
-            checked = datetime.fromisoformat(last["checked_at"]).astimezone(ZoneInfo(s.timezone))
-            lines = [s.movie_title, f"Checked {checked:%d %b %Y, %H:%M:%S} ({s.timezone})"]
-            for b in self.db.list_branches():
-                lines.append(f"{b['branch']} — {b['status']}")
-                if b["status"] == "LIVE":
-                    lines.append(b["booking_url"])
-            return "\n".join(lines)
+            movies = self.db.movie_statuses(self.watched())
+            if not movies:
+                return "Your watchlist is empty. Use /movies to track a film."
+            blocks = []
+            for movie in movies:
+                lines = [movie["title"]]
+                if not movie["last_checked"]:
+                    lines.append("Waiting for the first check.")
+                elif not movie["last_check_ok"]:
+                    lines.append("Check failed. Availability unknown.")
+                else:
+                    checked = datetime.fromisoformat(movie["last_checked"]).astimezone(ZoneInfo(s.timezone))
+                    lines.append(f"Checked {checked:%d %b %Y, %H:%M:%S} ({s.timezone})")
+                    for b in movie["branches"]:
+                        lines.append(f"{b['branch']} — {b['status']}")
+                        if b["booking_url"]:
+                            lines.append(b["booking_url"])
+                blocks.append("\n".join(lines))
+            return "\n\n".join(blocks)
         if cmd == "/emails":
             return "\n".join(self.db.list_recipients()) or "No email recipients."
         if cmd in ("/addemail", "/removeemail"):
@@ -189,8 +329,6 @@ class Bot:
             if arg.lower() not in ("on", "off"):
                 return "Use /alerts on or /alerts off."
             changes = {"telegram_alerts": arg.lower() == "on"}
-        elif cmd == "/movie":
-            changes = movie_preferences(arg)
         elif cmd == "/primary":
             if arg.lower() not in [n.lower() for n in s.known_branches]:
                 return "Choose a watched branch from /settings."

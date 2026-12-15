@@ -1,6 +1,7 @@
 """FastAPI app + background scheduler. Run with ONE worker so checks never double up."""
 import hmac
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime
 from threading import Lock
@@ -31,28 +32,37 @@ def job():
     if not check_lock.acquire(blocking=False):
         return None
     try:
-        return run_check(db, settings.with_preferences(db.preferences()))
+        movies = settings.watched(db.preferences())
+        if not movies:
+            return {"ok": True, "sent": 0, "movies": {}}
+        if len(movies) == 1:
+            return run_check(db, movies[0])
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            results = list(workers.map(lambda movie: run_check(db, movie), movies))
+        return {"ok": all(r["ok"] for r in results), "sent": sum(r["sent"] for r in results),
+                "movies": {m.movie_key: r for m, r in zip(movies, results)}}
     finally:
         check_lock.release()
 
 
 def configure(changes: dict) -> bool:
     """Apply a bot command between checks. An empty update restores server defaults."""
-    if not check_lock.acquire(blocking=False):
+    if not check_lock.acquire(timeout=3):
         return False
     try:
         previous = db.preferences()
         preferences = {**previous, **changes} if changes else {}
         before = settings.with_preferences(previous)
         after = settings.with_preferences(preferences)
-        reset = any(getattr(before, key) != getattr(after, key)
-                    for key in ("movie_url", "movie_title", "known_branches", "primary_keyword"))
+        reset = (before.known_branches != after.known_branches or
+                 before.primary_keyword != after.primary_keyword or not changes)
+        movies_changed = previous.get("watchlist") != preferences.get("watchlist")
         db.save_preferences(preferences, reset)
         if before.check_minutes != after.check_minutes:
             scheduler.reschedule_job("check", trigger="interval", minutes=after.check_minutes)
     finally:
         check_lock.release()
-    if reset or (after.telegram_enabled and not before.telegram_enabled):
+    if reset or movies_changed or (after.telegram_enabled and not before.telegram_enabled):
         scheduler.modify_job("check", next_run_time=datetime.now(ZoneInfo(after.timezone)))
     return True
 
@@ -101,22 +111,19 @@ def health():
 
 @app.get("/api/status")
 def status():
-    current = settings.with_preferences(db.preferences())
-    branches = db.list_branches()
-    last = db.last_check()
+    preferences = db.preferences()
+    current = settings.with_preferences(preferences)
+    movies = db.movie_statuses(settings.watched(preferences))
+    first = movies[0] if movies else {}
     j = scheduler.get_job("check")
     return {
-        "movie": {
-            "title": current.movie_title,
-            "poster_url": db.get_meta("poster_url"),
-            "page_url": db.get_meta("page_url"),
-            "found_on_site": db.get_meta("movie_found") == "1",
-        },
-        "any_live": any(b["status"] == "LIVE" for b in branches),
-        "branches": branches,
-        "last_checked": last["checked_at"] if last else None,
-        "last_check_ok": bool(last["ok"]) if last else None,
-        "last_check_message": last["message"] if last else None,
+        "movies": movies,
+        "movie": {k: first.get(k) for k in ("title", "poster_url", "page_url", "found_on_site")},
+        "any_live": any(m["any_live"] for m in movies),
+        "branches": first.get("branches", []),
+        "last_checked": first.get("last_checked"),
+        "last_check_ok": first.get("last_check_ok"),
+        "last_check_message": first.get("last_check_message"),
         "next_check": j.next_run_time.isoformat() if j and j.next_run_time else None,
         "interval_minutes": current.check_minutes,
         "timezone": settings.timezone,

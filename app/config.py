@@ -60,10 +60,28 @@ class Settings:
         fields = {"movie_title", "movie_url", "known_branches", "primary_keyword",
                   "check_minutes", "telegram_alerts"}
         changes = {k: v for k, v in preferences.items() if k in fields}
-        if "movie_title" in changes:
+        if preferences.get("watchlist"):
+            first = preferences["watchlist"][0]
+            changes.update(movie_title=first["movie_title"], movie_url=first["movie_url"],
+                           movie_key=first["movie_key"], movie_tokens=_tokens(first["movie_title"]))
+        elif "movie_title" in changes:
             changes["movie_tokens"] = _tokens(changes["movie_title"])
             changes["movie_key"] = "-".join(changes["movie_tokens"])
         return replace(self, **changes)
+
+    def movie_record(self) -> dict:
+        return {"movie_title": self.movie_title, "movie_url": self.movie_url, "movie_key": self.movie_key}
+
+    def watched(self, preferences: dict) -> list["Settings"]:
+        current = self.with_preferences(preferences)
+        # Existing installations start with their previously selected movie.
+        if "watchlist" not in preferences:
+            return [current]
+        return [
+            replace(current, movie_title=m["movie_title"], movie_url=m["movie_url"],
+                    movie_key=m["movie_key"], movie_tokens=_tokens(m["movie_title"]))
+            for m in preferences["watchlist"]
+        ]
 
     @property
     def smtp_configured(self) -> bool:

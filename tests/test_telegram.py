@@ -86,8 +86,7 @@ def test_commands_persist_and_reschedule(config, monkeypatch):
 def test_movie_and_branch_changes(config, monkeypatch):
     s, db = config
     bot = telegram.Bot(s, db, main.job, main.configure)
-    db.save_scan(live(s).branches, True, "old-poster", s.movie_url)
-    db.log_check(True)
+    db.record_scan(s, live(s))
     db.record_notification(s.movie_key, "SKS Tower", "x@example.com", "old-url", True)
 
     def catalog(url, **kwargs):
@@ -105,7 +104,9 @@ def test_movie_and_branch_changes(config, monkeypatch):
     assert "Unknown" in bot.command("/branches", "Unknown")
     assert db.preferences() == {}
     bot.command("/movie", "https://starcineplex.com/movies/my-film")
-    assert not db.list_branches() and not db.last_check() and not db.get_meta("poster_url")
+    first, previous = db.movie_statuses(s.watched(db.preferences()))
+    assert not first["branches"] and not first["last_checked"] and not first["poster_url"]
+    assert previous["title"] == s.movie_title and previous["any_live"]
     assert db.already_sent(s.movie_key, "SKS Tower", "x@example.com")
     bot.command("/branches", "SKS Tower, Bashundhara City")
     bot.command("/primary", "SKS Tower")
@@ -219,3 +220,139 @@ def test_command_keyboard_and_live_check(config, monkeypatch):
     assert "https://example.org/bsc" in messages[2]["text"]
     assert messages[3]["text"] == messages[2]["text"]
     assert len(messages) == 4
+
+
+def catalog_entry(n):
+    return {"title": {"en": f"Film {n}", "bn": f"ছবি {n}"}, "slug": f"film-{n}",
+            "releaseDate": "2026-12-18", "isNowShowing": n % 2 == 0, "isUpcoming": n % 2 == 1}
+
+
+def mock_catalog(url, **kwargs):
+    request = httpx.Request("GET", url)
+    if url.endswith("/movies"):
+        assert kwargs["params"]["listing"] == "active"
+        data = [catalog_entry(i) for i in range(1, 8)] + [catalog_entry(1), {"slug": "bad"}]
+    else:
+        data = catalog_entry(int(url.rsplit("-", 1)[1]))
+    return httpx.Response(200, json=data, request=request)
+
+
+def callback(data, uid=123456):
+    return {"id": "tap", "from": {"id": uid}, "data": data,
+            "message": {"message_id": 44, "chat": {"type": "private", "id": uid}}}
+
+
+def test_browse_search_and_paging(config, monkeypatch):
+    s, db = config
+    calls = []
+    monkeypatch.setattr(httpx, "get", mock_catalog)
+    monkeypatch.setattr(telegram, "api", lambda token, method, **kwargs: calls.append((method, kwargs)))
+    bot = telegram.Bot(s, db, main.job, main.configure)
+    bot.handle(message("/movies"))
+    method, first = calls.pop()
+    assert method == "sendMessage" and "7 films" in first["text"]
+    assert "18 Dec 2026" in first["text"] and "Coming soon" in first["text"]
+    buttons = first["reply_markup"]["inline_keyboard"]
+    assert buttons[0][1]["url"] == "https://starcineplex.com/movies/film-1"
+    assert len(buttons[0][0]["callback_data"].encode()) <= 64
+    bot.callback(callback(buttons[-1][0]["callback_data"]))
+    assert [method for method, _ in calls] == ["answerCallbackQuery", "editMessageText"]
+    assert "Film 7" in calls[-1][1]["text"] and "2/2" in calls[-1][1]["text"]
+    assert "Film 2" not in bot.command("/upcoming", "").text
+    assert "Film 1" not in bot.command("/nowshowing", "").text
+    assert "Film 3" in bot.command("/search", "fILm 3").text
+    assert "Film 5" in bot.command("/search", "ছবি 5").text
+    assert "No movies" in bot.command("/search", "missing")
+    assert "Enter" in bot.command("/search", "")
+    assert not db.preferences()
+
+
+def test_callback_owner_only_and_persistent_watchlist(config, monkeypatch):
+    s, db = config
+    calls = []
+    monkeypatch.setattr(httpx, "get", mock_catalog)
+    monkeypatch.setattr(telegram, "api", lambda token, method, **kwargs: calls.append((method, kwargs)))
+    bot = telegram.Bot(s, db, main.job, main.configure)
+    button = bot.command("/movies", "").buttons[0][0]["callback_data"]
+    bot.callback(callback(button, uid=777))
+    group = callback(button)
+    group["message"]["chat"]["type"] = "group"
+    bot.callback(group)
+    assert not calls and not db.preferences()
+    bot.callback(callback(button))
+    assert "Remove" in calls[-1][1]["reply_markup"]["inline_keyboard"][0][0]["text"]
+    bot.callback(callback(button))
+    assert [m.movie_title for m in bot.watched()] == [s.movie_title, "Film 1"]
+    assert "Already tracking" in bot.command("/addmovie", "film-1")
+    restarted = telegram.Bot(s, Database(db.path), main.job, main.configure)
+    restarted.callback(callback(button))
+    assert "expired" in calls[-1][1]["text"]
+    menu = restarted.command("/watchlist", "")
+    assert s.movie_title in menu.text and "Film 1" in menu.text
+    restarted.callback(callback(menu.buttons[1][0]["callback_data"]))
+    assert [m.movie_title for m in restarted.watched()] == [s.movie_title]
+    restarted.command("/removemovie", s.movie_url)
+    assert restarted.watched() == [] and main.status()["movies"] == []
+    assert main.job()["sent"] == 0
+    assert "empty" in restarted.command("/status", "")
+    restarted.command("/reset", "")
+    assert restarted.watched() == [s]
+
+
+def test_multifilm_scans_isolate_alerts_failures_and_restarts(config, monkeypatch):
+    s, db = config
+    db.add_recipient("one@example.org")
+    monkeypatch.setattr(httpx, "get", mock_catalog)
+    bot = telegram.Bot(s, db, main.job, main.configure)
+    bot.command("/addmovie", "film-1")
+    bot.command("/addmovie", "film-2")
+    delivered = []
+    monkeypatch.setattr(telegram, "send_alert", lambda cfg, branches: delivered.append(("bot", cfg.movie_key)))
+
+    def sample(cfg):
+        if cfg.movie_key == "film-2":
+            raise ConnectionError("unavailable")
+        return ScanResult(True, None, cfg.movie_url, [
+            BranchResult("SKS Tower", "LIVE", False, cfg.movie_url + "/seats")
+        ])
+
+    def check(database, cfg):
+        return run_check(database, cfg, sample, lambda s, to, branches: delivered.append(("mail", s.movie_key)))
+
+    monkeypatch.setattr(main, "run_check", check)
+    result = main.job()
+    assert not result["ok"] and result["sent"] == 4
+    movies = main.status()["movies"]
+    assert [m["last_check_ok"] for m in movies] == [True, True, False]
+    assert movies[0]["branches"][0]["booking_url"] != movies[1]["branches"][0]["booking_url"]
+    assert not movies[2]["branches"]
+    assert "Film 2\nCheck failed" in bot.command("/status", "")
+    bot.command("/removemovie", "film-1")
+    bot.command("/addmovie", "film-1")
+    monkeypatch.setattr(main, "db", Database(db.path))
+    assert main.job()["sent"] == 0
+    assert sorted(delivered) == sorted((channel, key) for channel in ("mail", "bot")
+                                      for key in (s.movie_key, "film-1"))
+
+
+def test_long_status_keeps_every_film(config, monkeypatch):
+    calls = []
+    monkeypatch.setattr(telegram, "api", lambda token, method, **kwargs: calls.append(kwargs["text"]))
+    text = "\n\n".join(f"Movie {i}\n" + "x" * 200 for i in range(32))
+    telegram.send_message("fake", 123456, text)
+    assert len(calls) > 1 and max(map(len, calls)) <= 4096
+    assert "\n\n".join(calls) == text
+
+
+def test_previous_single_movie_preferences_keep_notification_key(config, monkeypatch):
+    s, db = config
+    db.save_preferences({"movie_title": "Previous Title",
+                         "movie_url": "https://starcineplex.com/movies/film-1"}, False)
+    db.record_notification("previous-title", "SKS Tower", "one@example.org", "old-url", True)
+    monkeypatch.setattr(httpx, "get", mock_catalog)
+    bot = telegram.Bot(s, db, main.job, main.configure)
+    assert bot.watched()[0].movie_title == "Previous Title"
+    bot.command("/addmovie", "film-2")
+    bot.command("/removemovie", "film-1")
+    bot.command("/addmovie", "film-1")
+    assert db.already_sent(bot.watched()[1].movie_key, "SKS Tower", "one@example.org")

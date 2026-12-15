@@ -1,6 +1,15 @@
 
 :root{--bg:#050505;--panel:#111;--panel2:#171717;--line:#262626;--text:#f4f4f4;--muted:#9a9a9a;--red:#e50914;--red2:#ff3b45;--green:#22c55e;--amber:#f59e0b}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
+main>*{min-width:0}
+#watchlist{display:flex;overflow-x:auto;gap:10px;scrollbar-width:thin;padding-bottom:5px}
+#watchlist button{flex:none;text-align:left;max-width:260px}
+#watchlist span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#watchlist small{color:var(--muted);font-size:.72rem}
+#watchlist .available{color:var(--green)}
+#watchlist button[aria-pressed=true]{background:#27080b;border-color:var(--red)}
+.hero-info,h1,.poster{min-width:0;overflow-wrap:anywhere}
 html{color-scheme:dark}
 body{margin:0;background:radial-gradient(1200px 500px at 70% -10%,#2a0509 0,transparent 60%),var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;line-height:1.5}
 .top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px clamp(16px,4vw,48px);border-bottom:1px solid var(--line);position:sticky;top:0;background:#050505e6;backdrop-filter:blur(8px);z-index:5}

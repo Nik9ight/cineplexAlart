@@ -14,12 +14,10 @@ def run_check(db: Database, s: Settings, scan_fn=default_scan, send_fn=notifier.
         result = scan_fn(s)
     except Exception as e:  # noqa: BLE001  (site down, timeout, layout change...)
         log.exception("Check failed")
-        db.log_check(False, f"{type(e).__name__}: {e}"[:300])
+        db.record_scan(s, error=f"{type(e).__name__}: {e}"[:300])
         return {"ok": False, "sent": 0}
 
-    db.save_scan(result.branches, result.movie_found, result.poster_url, result.page_url)
-    msg = "OK" if result.movie_found else "OK - movie not found on the site yet"
-    db.log_check(True, msg)
+    db.record_scan(s, result)
 
     live = [b for b in result.branches if b.status == "LIVE" and b.booking_url]
     live.sort(key=lambda b: (not b.is_primary, b.name))  # Bashundhara City first
