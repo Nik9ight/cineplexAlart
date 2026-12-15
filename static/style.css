@@ -203,7 +203,7 @@ footer b { font-weight:500; color:#afb0bf }
   .segments button { padding:7px 9px }
   #watchlist .row { flex-wrap:wrap }
   #watchlist .copy { min-width:50% }
-  #watchlist .actions { width:100%; justify-content:flex-end }
+  #watchlist .actions { width:100%; justify-content:flex-end; flex-wrap:wrap; gap:6px }
   footer { flex-direction:column; gap:6px }
 }
 @media(max-width:470px) {

@@ -242,6 +242,24 @@ def callback(data, uid=123456):
             "message": {"message_id": 44, "chat": {"type": "private", "id": uid}}}
 
 
+def test_addmovie_with_date_updates_existing_alert_in_place(config, monkeypatch):
+    s, db = config
+    monkeypatch.setattr(httpx, "get", mock_catalog)
+    bot = telegram.Bot(s, db, main.job, main.configure)
+    bot.command("/addmovie", "film-1")
+    bot.command("/addmovie", "film-2")
+    keys = [m.movie_key for m in bot.watched()]
+    db.record_notification("film-1", "SKS Tower", "telegram:123456", "url", True)
+    reply = bot.command("/addmovie", "film-1 2099-01-02")
+    assert "Any date" in reply and "2099-01-02" in reply
+    assert [m.movie_key for m in bot.watched()] == keys
+    assert bot.watched()[1].alert_dates == [None, "2099-01-02"]
+    assert bot.watched()[2].alert_dates == [None]
+    assert db.already_sent("film-1", "SKS Tower", "telegram:123456")
+    assert "Already tracking" in bot.command("/addmovie", "film-1")
+    assert bot.watched()[1].alert_dates == [None, "2099-01-02"]
+
+
 def test_private_date_commands(config, monkeypatch):
     s, db = config
     monkeypatch.setattr(httpx, "get", mock_catalog)

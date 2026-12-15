@@ -226,6 +226,10 @@ In **Overview** or **Watchlist**, click the date under the movie title.
 Choose either alert or both, then select **Save alerts**. You can also choose
 these options in **Add movie** before pressing **Track**.
 
+For a movie already on your watchlist, choose **Add date** in **Watchlist**
+or **Add movie**. Pick the show date, leave **Any date alert** checked and
+choose **Save alerts**. Use **Edit alerts** to change an existing date.
+
 - **Any date** alerts you when tickets first go on sale for any show date.
 - **Preferred date** alerts you when tickets go on sale for the selected
   show date in Dhaka, even if you already received an Any date alert.
@@ -238,7 +242,8 @@ alert can still run. Existing movies keep their previous settings.
 In Telegram, use the slug shown by `/watchlist`.
 
 - `/addmovie dune-part-three 2026-12-18` adds a movie with both alerts.
-  Append `only` for just the preferred date.
+  For a tracked movie it sets the preferred date in place and keeps the
+  current Any date setting. Append `only` for just the preferred date.
 - `/date dune-part-three 2026-12-18` sets or changes the preferred alert.
 - `/anydate dune-part-three off` leaves only the preferred alert.
 - `/anydate dune-part-three on` enables the general alert.

@@ -216,8 +216,10 @@ class Bot:
             active = film.slug in watched
             tracking = f"Tracking · {watched[film.slug]}" if active else ""
             details = " · ".join(x for x in (film.status, film.release, tracking) if x)
+            if active:
+                details += f"\n/date {film.slug} YYYY-MM-DD or any"
             if only_watched:
-                details += f"\n/date {film.slug} YYYY-MM-DD or any\n/anydate {film.slug} on or off"
+                details += f"\n/anydate {film.slug} on or off"
             lines.append(f"{number}. {film.title}\n{details}")
             action, verb = ("remove", "Remove") if active else ("add", "🔔 Track")
             buttons.append([

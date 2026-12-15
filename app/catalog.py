@@ -116,7 +116,11 @@ def edit_watchlist(base, preferences, action: str, film: Film, **alerts) -> dict
         records.remove(existing)
     else:
         if existing and action != "first":
-            raise ValueError("Already tracking this movie.")
+            if not alerts.get("preferred_date"):
+                raise ValueError(f"Already tracking this movie. Edit its alerts or use /date {film.slug} YYYY-MM-DD.")
+            # A dated add edits the existing record without moving it or changing its key.
+            _update_alerts(existing, alerts)
+            return {"watchlist": records}
         if existing:
             records.remove(existing)
         record = existing or {**film.record(), "any_date": True}

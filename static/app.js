@@ -147,6 +147,7 @@ function render() {
     fill("watchlist", movies.map(m => `<div class="row">
       ${poster(m)}<div class="copy"><h3>${esc(m.title)}</h3>${dateButton(m)}<small>Checked ${fmt(m.last_checked)}</small></div>
       ${badge(m)}<div class="actions">
+      <button class="btn" data-action="date" data-key="${esc(m.movie_key)}">${m.preferred_date ? "Edit alerts" : "Add date"}</button>
       <button class="btn" data-action="view" data-key="${esc(m.movie_key)}">View branches ${icon("right")}</button>
       ${removeButton(m)}</div></div>`).join("") || empty("film", "No movies tracked. Choose Add movie to begin."));
     return;
@@ -349,11 +350,14 @@ function renderCatalog() {
   const films = catalog.filter(m => (!selection || m.status === selection) &&
     [m.title, m.alternate, m.slug].some(t => t?.toLowerCase().includes(search)));
   $("results").innerHTML = films.map(m => {
-    const watched = state.movies.some(item => item.movie_key === m.slug || item.page_url?.endsWith("/" + m.slug));
+    const watched = state.movies.find(item => item.movie_key === m.slug || item.page_url?.replace(/\/$/, "").endsWith("/" + m.slug));
+    const action = watched
+      ? `<button type="button" class="btn" data-action="date" data-key="${esc(watched.movie_key)}">
+          ${watched.preferred_date ? "Edit alerts" : "Add date"}</button>`
+      : `<button type="button" class="btn" data-action="track" data-slug="${esc(m.slug)}">${icon("plus")} Track</button>`;
     return `<div class="row">${poster(m)}<div class="copy"><h3>${esc(m.title)}</h3>
-      <small>${esc([m.status, m.release].filter(Boolean).join(" · "))}</small></div>
-      <button type="button" class="btn" data-action="track" data-slug="${esc(m.slug)}" ${watched ? "disabled" : ""}>
-      ${watched ? "Tracking" : icon("plus") + " Track"}</button></div>`;
+      <small>${esc([m.status, m.release].filter(Boolean).join(" · "))}</small>
+      ${watched ? `<small>Tracking · ${esc(alertLabel(watched))}</small>` : ""}</div>${action}</div>`;
   }).join("") || empty("film", "No matching movies.");
 }
 const dateField = (movie = {}) => `<label class="row"><input type="checkbox" name="any_date"
@@ -428,12 +432,14 @@ async function perform(action, target) {
       selected = slug;
       return afterChange("Movie added to your watchlist.");
     }
-    case "date":
+    case "date": {
+      const picked = modalAction === "catalog" && $("modalForm").elements.preferred_date.value;
       pending = movie.movie_key;
       return show("Movie alerts", `<h3>${esc(movie.title)}</h3>
-        ${dateField(movie)}
+        ${dateField(picked ? { ...movie, preferred_date: picked } : movie)}
         <button class="link" type="button" data-action="clear-date">Use any date only</button>
         ${confirmButtons("Save alerts")}`, "date");
+    }
     case "clear-date":
       $("modalForm").elements.preferred_date.value = "";
       $("modalForm").elements.any_date.checked = true;

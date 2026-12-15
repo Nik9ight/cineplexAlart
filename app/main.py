@@ -232,7 +232,7 @@ class MovieDate(BaseModel):
 @admin.post("/movies/{slug}")
 def track_movie(slug: str, body: MovieDate | None = None):
     movie = fetch_listing(catalog.lookup, slug)
-    alerts = body.model_dump() if body else {}
+    alerts = body.model_dump(exclude_unset=True) if body else {}
     return save(lambda prefs: catalog.edit_watchlist(settings, prefs, "add", movie, **alerts))
 
 

@@ -63,6 +63,25 @@ def test_catalog_and_legacy_movie_keys(client, monkeypatch):
     assert client.get("/api/status").json()["movies"] == []
 
 
+def test_add_date_to_already_tracked_movie(client, monkeypatch):
+    film = catalog.Film("Original", main.settings.movie_url)
+    monkeypatch.setattr(catalog, "lookup", lambda slug: film)
+    db = main.db
+    db.record_notification("original", "SKS Tower", "telegram:123456", "url", True)
+    db.record_scan(main.settings)
+    url = "/api/admin/movies/original-film"
+    assert client.post(url, json={"preferred_date": "2099-01-01"}).is_success
+    movies = client.get("/api/status").json()["movies"]
+    assert [m["movie_key"] for m in movies] == ["original"]
+    assert movies[0]["any_date"] and movies[0]["preferred_date"] == "2099-01-01"
+    assert movies[0]["last_checked"] is None
+    assert db.already_sent("original", "SKS Tower", "telegram:123456")
+    assert not db.already_sent("original", "SKS Tower", "telegram:123456", "2099-01-01")
+    assert client.post(url, json={"preferred_date": None}).status_code == 409
+    assert client.post(url, json={"preferred_date": "2000-01-01"}).status_code == 409
+    assert db.preferences()["watchlist"][0]["preferred_date"] == "2099-01-01"
+
+
 def test_movie_date_edit_is_isolated_and_clears_stale_results(client, monkeypatch):
     film = catalog.Film("New Film", catalog.MOVIE_URL + "new-film")
     monkeypatch.setattr(catalog, "lookup", lambda slug: film)
