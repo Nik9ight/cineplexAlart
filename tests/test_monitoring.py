@@ -87,7 +87,7 @@ def storefront(shows, seat_status=200, settings=SETTINGS):
             return httpx.Response(302, headers={"Location": "/login"})
         if request.url.path == "/login":
             return httpx.Response(403)
-        assert request.url.path == "/shows/show-1/seats"
+        assert request.url.path in {"/shows/show-1/seats", "/shows/show-2/seats"}
         return httpx.Response(seat_status)
 
     with httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=True) as client:
@@ -97,7 +97,7 @@ def storefront(shows, seat_status=200, settings=SETTINGS):
 def test_preferred_date_filters_before_link_selection():
     earlier = show(id="must-not-fetch")
     day = (datetime.now(ZoneInfo("Asia/Dhaka")).date() + timedelta(days=3)).isoformat()
-    selected = replace(SETTINGS, preferred_date=day, timezone="America/New_York")
+    selected = replace(SETTINGS, preferred_date=day, any_date=False, timezone="America/New_York")
     assert not storefront([earlier], settings=selected).branches[0].booking_url
     target = show(date=day)
     branch = storefront([earlier, target], seat_status=403, settings=selected).branches[0]
@@ -105,6 +105,55 @@ def test_preferred_date_filters_before_link_selection():
     assert branch.booking_url.endswith("/shows/show-1/seats")
     sold_out = show(date=day, availableSeats=0)
     assert not storefront([earlier, sold_out], settings=selected).branches[0].booking_url
+
+
+def test_both_alerts_use_their_own_show_and_history(tmp_path):
+    db = Database(str(tmp_path / "both.db"))
+    db.init()
+    db.add_recipient("user@example.org")
+    day = "2099-01-02"
+    settings = replace(SETTINGS, preferred_date=day)
+    shows = [show(date="2099-01-01")]
+    sent = []
+
+    def deliver(movie, recipient, branches):
+        sent.append((movie.preferred_date, branches[0].booking_url, notifier.build_message(
+            movie, recipient, branches)["Subject"]))
+
+    def check():
+        return run_check(db, settings, lambda s: storefront(shows, settings=s), deliver)["sent"]
+
+    assert check() == 1
+    groups = db.movie_statuses([settings])[0]["alert_groups"]
+    assert [g["branches"][0]["status"] for g in groups] == ["LIVE", "NOT_LIVE"]
+    shows.append(show(id="show-2", date=day))
+    assert check() == 1
+    assert check() == 0
+    assert sent[0][0] is None and "show-1" in sent[0][1] and "Any date" in sent[0][2]
+    assert sent[1][0] == day and "show-2" in sent[1][1] and "Preferred date" in sent[1][2]
+
+
+def test_matching_show_sends_two_messages_and_retries_only_failed_alert(tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "same.db"))
+    db.init()
+    day = "2099-01-01"
+    settings = replace(SETTINGS, preferred_date=day, telegram_bot_token="test",
+                       telegram_admin_id=123456, telegram_alerts=True)
+    messages = []
+
+    def deliver(token, uid, text):
+        messages.append(text)
+        if len(messages) == 2:
+            raise telegram.TelegramError("Temporary failure")
+
+    monkeypatch.setattr(telegram, "send_message", deliver)
+    for count in (1, 1, 0):
+        result = run_check(db, settings, lambda s: storefront([show(date=day)], 403, s))
+        assert result["sent"] == count
+    assert "Any date" in messages[0]
+    assert "Preferred date" in messages[1] and day in messages[1]
+    assert messages[1] == messages[2]
+    assert db.sent_count() == 2
 
 
 def test_old_alerts_and_each_date_remain_deduplicated(tmp_path):
@@ -126,7 +175,7 @@ def test_old_alerts_and_each_date_remain_deduplicated(tmp_path):
 
     for day in (None, "2099-01-01", "2099-01-02", "2099-01-01", None):
         db.init()
-        movie = replace(SETTINGS, preferred_date=day)
+        movie = replace(SETTINGS, preferred_date=day, any_date=day is None)
         run_check(db, movie, lambda s: storefront([show(date=day or "2099-01-01")], settings=s), deliver)
     assert sent == ["2099-01-01", "2099-01-02"]
     assert db.sent_count() == 3

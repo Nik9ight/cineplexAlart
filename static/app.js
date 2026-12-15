@@ -96,9 +96,10 @@ async function load() {
   }
 }
 
-const datePassed = m => m.preferred_date && m.preferred_date < state.dhaka_today;
+const datePassed = m => !m.any_date && m.preferred_date && m.preferred_date < state.dhaka_today;
+const alertLabel = m => [m.any_date && "Any date", m.preferred_date].filter(Boolean).join(" + ");
 const dateButton = m => `<button class="link date-choice" data-action="date" data-key="${esc(m.movie_key)}"
-  aria-label="Edit show date for ${esc(m.title)}">${icon("calendar")}${esc(m.preferred_date || "Any date")}</button>`;
+  aria-label="Edit alerts for ${esc(m.title)}">${icon("calendar")}${esc(alertLabel(m))}</button>`;
 
 function badge(m) {
   if (datePassed(m)) return pill("Date passed", "wait");
@@ -190,7 +191,8 @@ function renderMovie(m) {
     fill("availability", "");
     return;
   }
-  const available = m.branches.filter(b => b.status === "LIVE").length;
+  const groups = m.alert_groups?.length ? m.alert_groups : [{ preferred_date: m.preferred_date, branches: m.branches }];
+  const available = new Set(groups.flatMap(g => g.branches.filter(b => b.status === "LIVE").map(b => b.branch))).size;
   const text = datePassed(m) ? "Choose another date to resume alerts." :
     !m.last_checked ? "Waiting for the first scan." : m.last_check_ok === false ?
     "Could not verify availability. The next scan will retry." :
@@ -203,15 +205,20 @@ function renderMovie(m) {
       <div class="actions">${link(m.page_url) ? `<a class="btn" href="${link(m.page_url)}" target="_blank" rel="noopener">
       Official page ${icon("external")}</a>` : ""}${removeButton(m)}</div>
     </div></div>`);
-  fill("availability", `<div class="panel-head"><h2>Branch availability</h2>
-      <button class="link" data-action="branches">${icon("settings")} Edit</button></div>` +
-    (m.branches.map(b => `<div class="row"><span class="pin">${icon("pin")}</span>
+  fill("availability", groups.map((group, i) => {
+    const day = group.preferred_date;
+    const heading = day ? "Preferred date · " + day : "Any date";
+    return `<div class="panel-head"><h2>${esc(heading)}</h2>
+      ${i === 0 ? `<button class="link" data-action="branches">${icon("settings")} Branches</button>` : ""}</div>` +
+      (day && day < state.dhaka_today ? empty("calendar", "Date passed. Choose a new show date.") :
+      group.branches.map(b => `<div class="row"><span class="pin">${icon("pin")}</span>
       <div class="copy"><h3>${esc(b.branch)}${b.is_primary ? '<span class="primary">Primary</span>' : ""}</h3>
       ${b.status === "LIVE" || b.detail?.startsWith("Link failed") ? `<small>${esc(b.detail)}</small>` : ""}</div>
       ${b.status === "LIVE" && link(b.booking_url) ?
         `<a class="btn booking" target="_blank" rel="noopener" href="${link(b.booking_url)}">Book now ${icon("external")}</a>` :
         pill(b.status === "NOT_LISTED" ? "Not listed" : "Not on sale", "wait")}</div>`).join("") ||
-      empty("pin", "Branch results will appear after a successful check.")));
+      empty("pin", "Branch results will appear after a successful check."));
+  }).join(""));
 }
 
 function channels() {
@@ -232,7 +239,7 @@ function events() {
     const movie = state.movies.find(m => m.movie_key === n.movie_key)?.title || n.movie_key;
     return { kind: "alerts", date: n.sent_at, ok: n.ok, movie,
       title: (n.recipient === "Telegram" ? "Telegram" : "Email") + (n.ok ? " alert sent" : " alert failed"),
-      detail: [movie, n.preferred_date, n.branch, n.recipient === "Telegram" ? "" : n.recipient].filter(Boolean).join(" · ") };
+      detail: [movie, n.preferred_date || "Any date", n.branch, n.recipient === "Telegram" ? "" : n.recipient].filter(Boolean).join(" · ") };
   });
   return [...alerts, ...checks].sort((a, b) => b.date.localeCompare(a.date));
 }
@@ -349,9 +356,18 @@ function renderCatalog() {
       ${watched ? "Tracking" : icon("plus") + " Track"}</button></div>`;
   }).join("") || empty("film", "No matching movies.");
 }
-const dateField = (value = "") => `<label class="field">Preferred show date (Dhaka, optional)
-  <input type="date" name="preferred_date" min="${esc(state.dhaka_today)}" value="${esc(value)}">
-  </label>`;
+const dateField = (movie = {}) => `<label class="row"><input type="checkbox" name="any_date"
+  ${movie.any_date !== false ? "checked" : ""}>Any date alert</label>
+  <label class="field">Preferred date alert (Dhaka, optional)
+    <input type="date" name="preferred_date" min="${esc(state.dhaka_today)}" value="${esc(movie.preferred_date)}">
+  </label><p class="hint">Enable both to receive two separate alerts, even for the same show.</p>`;
+
+function alertOptions(form) {
+  const preferred_date = form.elements.preferred_date.value || null;
+  const any_date = form.elements.any_date.checked;
+  if (!preferred_date && !any_date) throw new Error("Choose a preferred date or enable Any date.");
+  return { preferred_date, any_date };
+}
 
 async function openCatalog() {
   show("Add movie", '<p>Loading the Star Cineplex catalog…</p>', "loading");
@@ -408,19 +424,19 @@ async function perform(action, target) {
       const slug = target.dataset.slug;
       const field = $("modalForm").elements.preferred_date;
       if (!field.reportValidity()) return;
-      await request("/api/admin/movies/" + encodeURIComponent(slug), "POST", { preferred_date: field.value || null });
+      await request("/api/admin/movies/" + encodeURIComponent(slug), "POST", alertOptions($("modalForm")));
       selected = slug;
       return afterChange("Movie added to your watchlist.");
     }
     case "date":
       pending = movie.movie_key;
-      return show("Edit show date", `<h3>${esc(movie.title)}</h3>
-        <p>Only shows on this date will trigger alerts. Leave it blank for any date.</p>
-        ${dateField(movie.preferred_date)}
-        <button class="link" type="button" data-action="clear-date">Use any date</button>
-        ${confirmButtons("Save date")}`, "date");
+      return show("Movie alerts", `<h3>${esc(movie.title)}</h3>
+        ${dateField(movie)}
+        <button class="link" type="button" data-action="clear-date">Use any date only</button>
+        ${confirmButtons("Save alerts")}`, "date");
     case "clear-date":
       $("modalForm").elements.preferred_date.value = "";
+      $("modalForm").elements.any_date.checked = true;
       return;
     case "remove": {
       pending = movie.movie_key;
@@ -464,9 +480,8 @@ async function submit(form) {
       return feedback("Admin unlocked.");
     }
     case "date":
-      await request("/api/admin/movies/" + encodeURIComponent(pending) + "/date", "PUT",
-        { preferred_date: data.get("preferred_date") || null });
-      return afterChange("Show date saved.");
+      await request("/api/admin/movies/" + encodeURIComponent(pending) + "/date", "PUT", alertOptions(form));
+      return afterChange("Movie alerts saved.");
     case "remove":
       await request("/api/admin/movies/" + encodeURIComponent(pending), "DELETE");
       return afterChange("Movie removed.");

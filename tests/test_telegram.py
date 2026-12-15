@@ -249,6 +249,11 @@ def test_private_date_commands(config, monkeypatch):
     bot = telegram.Bot(s, db, main.job, main.configure)
     assert "2026-12-17" in bot.command("/addmovie", "film-1 2026-12-17")
     assert "2026-12-17" in bot.command("/watchlist", "").text
+    assert bot.watched()[1].alert_dates == [None, "2026-12-17"]
+    bot.handle(message("/anydate film-1 off", user=123))
+    assert bot.watched()[1].any_date
+    bot.command("/anydate", "film-1 off")
+    assert bot.watched()[1].alert_dates == ["2026-12-17"]
     bot.handle(message("/date film-1 any", user=123))
     assert bot.watched()[1].preferred_date == "2026-12-17"
     assert "future" in bot.command("/date", "film-1 2026-12-14")
@@ -258,8 +263,14 @@ def test_private_date_commands(config, monkeypatch):
     bot.command("/addmovie", "film-2")
     restarted = telegram.Bot(s, Database(db.path), main.job, main.configure)
     assert [m.preferred_date for m in restarted.watched()] == ["2026-12-18", None, None]
+    assert not restarted.watched()[0].any_date
+    assert "Any date" in restarted.command("/anydate", "film-1 on")
+    assert restarted.watched()[0].alert_dates == [None, "2026-12-18"]
     assert "Any date" in restarted.command("/date", "film-1 any")
     assert restarted.watched()[0].preferred_date is None
+    assert "Select a preferred" in restarted.command("/anydate", "film-1 off")
+    restarted.command("/addmovie", "film-3 2026-12-18 only")
+    assert restarted.watched()[-1].alert_dates == ["2026-12-18"]
 
 
 def test_browse_search_and_paging(config, monkeypatch):

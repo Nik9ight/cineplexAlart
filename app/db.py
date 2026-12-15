@@ -5,6 +5,8 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from .config import any_date_enabled
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS recipients (
     email TEXT PRIMARY KEY,
@@ -82,10 +84,13 @@ class Database:
             if reset_scan:
                 c.execute("DELETE FROM movie_scans")
             elif "watchlist" in preferences:
-                dates = {m["movie_key"]: m.get("preferred_date") for m in preferences["watchlist"]}
+                def alerts(record):
+                    return any_date_enabled(record), record.get("preferred_date")
+
+                dates = {m["movie_key"]: alerts(m) for m in preferences["watchlist"]}
                 for row in c.execute("SELECT movie_key,snapshot FROM movie_scans").fetchall():
                     key = row["movie_key"]
-                    if key not in dates or dates[key] != json.loads(row["snapshot"]).get("preferred_date"):
+                    if key not in dates or dates[key] != alerts(json.loads(row["snapshot"])):
                         c.execute("DELETE FROM movie_scans WHERE movie_key=?", (row["movie_key"],))
 
     # ---- recipients ----
@@ -109,20 +114,24 @@ class Database:
     # ---- scan results ----
     def record_scan(self, movie, result=None, error=None):
         ts = now_iso()
-        branches = []
+        groups = []
         if result:
-            for b in sorted(result.branches, key=lambda b: (not b.is_primary, b.name)):
-                branches.append({"branch": b.name, "is_primary": b.is_primary, "status": b.status,
-                                 "booking_url": b.booking_url, "detail": b.detail, "updated_at": ts})
+            for day, results in result.alert_groups(movie):
+                branches = [{"branch": b.name, "is_primary": b.is_primary, "status": b.status,
+                             "booking_url": b.booking_url, "detail": b.detail, "updated_at": ts}
+                            for b in sorted(results, key=lambda b: (not b.is_primary, b.name))]
+                groups.append({"preferred_date": day, "branches": branches})
         found = bool(result and result.movie_found)
         message = error or ("OK" if found else "Movie not found on the site")
         snapshot = {
-            "preferred_date": movie.preferred_date,
+            "preferred_date": movie.preferred_date, "any_date": movie.any_date,
             "poster_url": result.poster_url if result else None,
             "backdrop_url": result.backdrop_url if result else None,
             "page_url": result.page_url if result else None,
-            "found_on_site": found, "branches": branches,
-            "any_live": any(b["status"] == "LIVE" and b["booking_url"] for b in branches),
+            "found_on_site": found, "alert_groups": groups,
+            "branches": groups[0]["branches"] if groups else [],
+            "any_live": any(b["status"] == "LIVE" and b["booking_url"]
+                            for group in groups for b in group["branches"]),
             "last_checked": ts, "last_check_ok": error is None, "last_check_message": message,
         }
         with self.conn() as c:
@@ -137,13 +146,21 @@ class Database:
         with self.conn() as c:
             scans = {r["movie_key"]: json.loads(r["snapshot"])
                      for r in c.execute("SELECT movie_key,snapshot FROM movie_scans")}
-        return [
-            {"movie_key": m.movie_key, "title": m.movie_title, "preferred_date": m.preferred_date,
-             "poster_url": None, "page_url": m.movie_url, "found_on_site": False,
-             "branches": [], "any_live": False, "last_checked": None,
-             "last_check_ok": None, "last_check_message": None, **scans.get(m.movie_key, {})}
-            for m in movies
-        ]
+        statuses = []
+        for m in movies:
+            snapshot = scans.get(m.movie_key, {})
+            if (any_date_enabled(snapshot), snapshot.get("preferred_date")) != (m.any_date, m.preferred_date):
+                snapshot = {}
+            groups = snapshot.get("alert_groups") or [
+                {"preferred_date": day, "branches": snapshot.get("branches", [])} for day in m.alert_dates
+            ]
+            statuses.append({
+                "movie_key": m.movie_key, "title": m.movie_title, "preferred_date": m.preferred_date,
+                "poster_url": None, "page_url": m.movie_url, "found_on_site": False,
+                "any_date": m.any_date, "branches": [], "any_live": False, "last_checked": None,
+                "last_check_ok": None, "last_check_message": None, **snapshot, "alert_groups": groups,
+            })
+        return statuses
 
     # ---- notifications ----
     def sent_count(self):

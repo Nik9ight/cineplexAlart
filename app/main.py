@@ -226,18 +226,19 @@ def list_films():
 
 class MovieDate(BaseModel):
     preferred_date: str | None
+    any_date: bool = Field(default=True, strict=True)
 
 
 @admin.post("/movies/{slug}")
 def track_movie(slug: str, body: MovieDate | None = None):
     movie = fetch_listing(catalog.lookup, slug)
-    day = body.preferred_date if body else None
-    return save(lambda prefs: catalog.edit_watchlist(settings, prefs, "add", movie, day))
+    alerts = body.model_dump() if body else {}
+    return save(lambda prefs: catalog.edit_watchlist(settings, prefs, "add", movie, **alerts))
 
 
 @admin.put("/movies/{movie_key}/date")
 def update_movie_date(movie_key: str, body: MovieDate):
-    return save(lambda prefs: catalog.set_date(settings, prefs, movie_key, body.preferred_date))
+    return save(lambda prefs: catalog.set_alerts(settings, prefs, movie_key, **body.model_dump()))
 
 
 @admin.delete("/movies/{movie_key}")

@@ -24,9 +24,10 @@ HELP = """Star Cineplex tracker
 /nowshowing or /upcoming — filter by release status
 /search Avengers — search by title
 /watchlist — see or remove tracked movies
-/addmovie avengers-doomsday [YYYY-MM-DD] — track with an optional show date
-/date avengers-doomsday YYYY-MM-DD — select a show date (Dhaka)
-/date avengers-doomsday any — clear the date
+/addmovie avengers-doomsday [YYYY-MM-DD] — track any date plus an optional date
+/date avengers-doomsday YYYY-MM-DD — set a separate preferred alert (Dhaka)
+/date avengers-doomsday any — return to Any date only
+/anydate avengers-doomsday on or off — toggle the general alert
 /removemovie avengers-doomsday — stop tracking one film
 /status — latest check and booking links
 /check — check now
@@ -93,7 +94,7 @@ def send_message(token: str, chat_id: int, text: str | Menu):
 
 
 def send_alert(s: Settings, branches):
-    lines = [f"🎟 Tickets live • {s.movie_title}"]
+    lines = [f"🎟 Tickets live • {s.movie_title}\n{s.alert_label}"]
     for b in branches:
         label = " ★" if b.is_primary else ""
         lines.append(f"{b.name}{label}\n{b.detail}\n{b.booking_url}")
@@ -170,15 +171,16 @@ class Bot:
     def watched(self):
         return self.base.watched(self.db.preferences())
 
-    def change_movie(self, action: str, film: Film, day: str | None = None) -> str:
+    def change_movie(self, action: str, film: Film, **alerts) -> str:
         try:
-            if not self.configure(lambda prefs: catalog.edit_watchlist(self.base, prefs, action, film, day)):
+            if not self.configure(lambda prefs: catalog.edit_watchlist(self.base, prefs, action, film, **alerts)):
                 return "A check is running. Try again in a moment."
         except ValueError as exc:
             return str(exc)
-        verb = "Removed" if action == "remove" else "Tracking"
-        selection = f" on {day}" if day else ""
-        return f"{verb} {film.title}{selection}. {len(self.watched())} on your watchlist."
+        watched = self.watched()
+        movie = next((m for m in watched if Film(m.movie_title, m.movie_url).slug == film.slug), None)
+        change = f"Tracking {film.title} · {movie.alert_label}" if movie else f"Removed {film.title}"
+        return f"{change}. {len(watched)} on your watchlist."
 
     def browse(self, cmd: str, arg: str) -> Menu | str:
         label = catalog.SECTIONS[cmd]
@@ -200,7 +202,7 @@ class Bot:
 
     def page(self, key: str, page: int) -> Menu:
         label, films, only_watched = self.menus[key]
-        watched = {Film(m.movie_title, m.movie_url).slug: m.preferred_date for m in self.watched()}
+        watched = {Film(m.movie_title, m.movie_url).slug: m.alert_label for m in self.watched()}
         rows = [(i, f) for i, f in enumerate(films) if not only_watched or f.slug in watched]
         if not rows:
             return Menu("Your watchlist is empty. Use /movies to track a film.", [])
@@ -212,10 +214,10 @@ class Bot:
         buttons = []
         for number, (index, film) in enumerate(rows[page * size:(page + 1) * size], 1):
             active = film.slug in watched
-            tracking = f"Tracking · {watched[film.slug] or 'Any date'}" if active else ""
+            tracking = f"Tracking · {watched[film.slug]}" if active else ""
             details = " · ".join(x for x in (film.status, film.release, tracking) if x)
             if only_watched:
-                details += f"\n/date {film.slug} YYYY-MM-DD or any"
+                details += f"\n/date {film.slug} YYYY-MM-DD or any\n/anydate {film.slug} on or off"
             lines.append(f"{number}. {film.title}\n{details}")
             action, verb = ("remove", "Remove") if active else ("add", "🔔 Track")
             buttons.append([
@@ -257,26 +259,38 @@ class Bot:
     def command(self, cmd: str, arg: str) -> str | Menu:
         if cmd in catalog.SECTIONS:
             return self.browse(cmd, arg)
-        if cmd == "/date":
+        if cmd in ("/date", "/anydate"):
             args = arg.split()
+            if cmd == "/anydate" and (len(args) != 2 or args[1].lower() not in {"on", "off"}):
+                return "Use /anydate movie-slug on or /anydate movie-slug off."
             if len(args) != 2:
                 return "Use /date movie-slug YYYY-MM-DD or /date movie-slug any. See /watchlist for slugs."
             slug = catalog.slug_for(args[0])
             movie = next((m for m in self.watched() if Film(m.movie_title, m.movie_url).slug == slug), None)
             if not movie:
                 return "That movie is not on your watchlist. Use /addmovie first."
-            day = None if args[1].lower() == "any" else args[1]
+            if cmd == "/anydate":
+                changes = {"any_date": args[1].lower() == "on"}
+            elif args[1].lower() == "any":
+                changes = {"preferred_date": None, "any_date": True}
+            else:
+                changes = {"preferred_date": args[1]}
             try:
-                if not self.configure(lambda prefs: catalog.set_date(self.base, prefs, movie.movie_key, day)):
+                if not self.configure(lambda prefs: catalog.set_alerts(self.base, prefs, movie.movie_key, **changes)):
                     return "A check is running. Try again in a moment."
             except ValueError as exc:
                 return str(exc)
-            return f"{movie.movie_title} · Show date: {day or 'Any date'} (Dhaka)"
+            updated = next((m for m in self.watched() if m.movie_key == movie.movie_key), None)
+            return f"{movie.movie_title} · {updated.alert_label} (Dhaka)" if updated else "Movie removed."
         if cmd in ("/addmovie", "/movie"):
-            args = arg.split(maxsplit=1)
+            args = arg.split()
             film = catalog.lookup(args[0] if args else "")
-            return self.change_movie("first" if cmd == "/movie" else "add", film,
-                                     args[1] if len(args) == 2 else None)
+            if len(args) > 3 or (len(args) == 3 and args[2].lower() != "only"):
+                return "Use /addmovie movie-slug YYYY-MM-DD only for preferred-date alerts alone."
+            alerts = {"preferred_date": args[1]} if len(args) >= 2 else {}
+            if len(args) == 3:
+                alerts["any_date"] = False
+            return self.change_movie("first" if cmd == "/movie" else "add", film, **alerts)
         if cmd == "/removemovie":
             slug = catalog.slug_for(arg)
             return self.change_movie("remove", Film(slug, catalog.MOVIE_URL + slug))
@@ -299,9 +313,6 @@ class Bot:
             blocks = []
             for movie in movies:
                 lines = [movie["title"]]
-                if movie["preferred_date"]:
-                    day = movie["preferred_date"]
-                    lines.append(f"Show date: {day} (Dhaka)" + (" · Passed" if day < catalog.dhaka_today() else ""))
                 if not movie["last_checked"]:
                     lines.append("Waiting for the first check.")
                 elif not movie["last_check_ok"]:
@@ -309,7 +320,13 @@ class Bot:
                 else:
                     checked = datetime.fromisoformat(movie["last_checked"]).astimezone(ZoneInfo(s.timezone))
                     lines.append(f"Checked {checked:%d %b %Y, %H:%M:%S} ({s.timezone})")
-                    for b in movie["branches"]:
+                for group in movie["alert_groups"]:
+                    day = group["preferred_date"]
+                    lines.append(f"Preferred date · {day} (Dhaka)" if day else "Any date")
+                    if day and day < catalog.dhaka_today():
+                        lines.append("Date passed")
+                        continue
+                    for b in group["branches"]:
                         lines.append(f"{b['branch']} — {b['status']}")
                         if b["booking_url"]:
                             lines.append(b["booking_url"])

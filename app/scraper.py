@@ -31,6 +31,11 @@ class ScanResult:
     page_url: str | None = None
     branches: list[BranchResult] = field(default_factory=list)
     backdrop_url: str | None = None
+    # The first active alert uses branches. Both enabled adds one more set.
+    preferred_branches: list[BranchResult] = field(default_factory=list)
+
+    def alert_groups(self, s: Settings):
+        return zip(s.alert_dates, (self.branches, self.preferred_branches))
 
 
 def _norm(text: str) -> str:
@@ -188,13 +193,22 @@ def _scan_storefront(s: Settings, client: httpx.Client, slug: str) -> ScanResult
     # Show times are local to the cinema, independent of the dashboard timezone.
     now = datetime.now(ZoneInfo("Asia/Dhaka"))
     selling = [x for x in shows if x["movieId"] == movie["id"]
-               and (not s.preferred_date or x["date"] == s.preferred_date)
+               and (s.any_date or x["date"] == s.preferred_date)
                and _selling_online(x, now)]
     venues = {}
     if selling:
         data = client.get(f"{STOREFRONT}/catalog/api/venues").raise_for_status().json()
         venues = {v["id"]: v["name"]["en"] for v in data if v["isActive"]}
 
+    selling.sort(key=lambda x: (x["date"], x["time"]))
+    seat_pages = {}
+    groups = [_select_shows(s, client, venues, selling, day, seat_pages) for day in s.alert_dates]
+    return ScanResult(True, movie.get("posterUrl"), s.movie_url, groups[0],
+                      movie.get("backdropUrl") or movie.get("bannerUrl"),
+                      groups[1] if len(groups) > 1 else [])
+
+
+def _select_shows(s, client, venues, selling, day, seat_pages):
     results = {
         name: BranchResult(name, "NOT_LIVE", s.primary_keyword in name.lower(),
                            detail="No shows currently on sale online")
@@ -202,7 +216,9 @@ def _scan_storefront(s: Settings, client: httpx.Client, slug: str) -> ScanResult
     }
     # Allow a second show if the earliest link fails, but cap requests during outages.
     attempts = {}
-    for show in sorted(selling, key=lambda x: (x["date"], x["time"])):
+    for show in selling:
+        if day and show["date"] != day:
+            continue
         venue = venues.get(show["venueId"], "").casefold()
         matches = [b for b in results.values() if b.name.casefold() in venue]
         if len(matches) != 1:
@@ -213,7 +229,9 @@ def _scan_storefront(s: Settings, client: httpx.Client, slug: str) -> ScanResult
         attempts[branch.name] = attempts.get(branch.name, 0) + 1
         url = urljoin(s.movie_url, f"/shows/{show['id']}/seats")
         try:
-            response = client.get(url)
+            if url not in seat_pages:
+                seat_pages[url] = client.get(url)
+            response = seat_pages[url]
             if str(response.url).rstrip("/") != url:
                 raise ValueError("Seat link redirected away from the show")
             # The website can deny EC2 access even while the inventory API
@@ -229,9 +247,7 @@ def _scan_storefront(s: Settings, client: httpx.Client, slug: str) -> ScanResult
         if response.status_code == 403:
             branch.detail += " · Seat page unverified (HTTP 403)"
 
-    branches = sorted(results.values(), key=lambda b: (not b.is_primary, b.name))
-    return ScanResult(True, movie.get("posterUrl"), s.movie_url, branches,
-                      movie.get("backdropUrl") or movie.get("bannerUrl"))
+    return sorted(results.values(), key=lambda b: (not b.is_primary, b.name))
 
 
 def scan(s: Settings, client: httpx.Client | None = None) -> ScanResult:

@@ -87,6 +87,24 @@ def test_movie_date_edit_is_isolated_and_clears_stale_results(client, monkeypatc
     assert client.put("/api/admin/movies/missing/date", json={"preferred_date": None}).status_code == 409
 
 
+def test_independent_alert_controls_preserve_legacy_date_only(client):
+    url = "/api/admin/movies/original/date"
+    day = "2099-01-01"
+    record = main.settings.movie_record()
+    record.pop("any_date")
+    record["preferred_date"] = day
+    main.db.save_preferences({"watchlist": [record]}, False)
+    assert main.settings.watched(main.db.preferences())[0].alert_dates == [day]
+    main.db.record_scan(main.settings.watched(main.db.preferences())[0])
+    assert client.put(url, json={"preferred_date": day, "any_date": True}).is_success
+    movie = client.get("/api/status").json()["movies"][0]
+    assert movie["last_checked"] is None
+    assert [group["preferred_date"] for group in movie["alert_groups"]] == [None, day]
+    assert client.put(url, json={"preferred_date": None, "any_date": False}).status_code == 409
+    assert client.put(url, json={"preferred_date": day, "any_date": False}).is_success
+    assert main.settings.watched(main.db.preferences())[0].alert_dates == [day]
+
+
 def test_monitoring_settings(client, monkeypatch):
     monkeypatch.setattr(telegram, "branch_names", lambda s: s.known_branches)
     url = "/api/admin/settings"

@@ -85,18 +85,28 @@ def validate_date(value: str | None) -> str | None:
     return value
 
 
-def set_date(base, preferences, movie_key: str, value: str | None) -> dict:
+def _update_alerts(record, changes):
+    if "preferred_date" in changes:
+        value = changes["preferred_date"]
+        if value is not None and not SLUG.fullmatch(record["movie_url"]):
+            raise ValueError("Show dates require a Star Cineplex movie URL.")
+        record["preferred_date"] = validate_date(value)
+    if "any_date" in changes:
+        record["any_date"] = changes["any_date"]
+    if not record.get("any_date", True) and not record.get("preferred_date"):
+        raise ValueError("Select a preferred show date or enable Any date.")
+
+
+def set_alerts(base, preferences, movie_key: str, **changes) -> dict:
     records = [m.movie_record() for m in base.watched(preferences)]
     for record in records:
         if record["movie_key"] == movie_key:
-            if value is not None and not SLUG.fullmatch(record["movie_url"]):
-                raise ValueError("Show dates require a Star Cineplex movie URL.")
-            record["preferred_date"] = validate_date(value)
+            _update_alerts(record, changes)
             return {"watchlist": records}
     raise ValueError("That movie is no longer on your watchlist.")
 
 
-def edit_watchlist(base, preferences, action: str, film: Film, preferred_date: str | None = None) -> dict:
+def edit_watchlist(base, preferences, action: str, film: Film, **alerts) -> dict:
     """Compute a single change against the latest list, under the shared check lock."""
     records = [m.movie_record() for m in base.watched(preferences)]
     existing = next((r for r in records if Film(r["movie_title"], r["movie_url"]).slug == film.slug), None)
@@ -109,9 +119,8 @@ def edit_watchlist(base, preferences, action: str, film: Film, preferred_date: s
             raise ValueError("Already tracking this movie.")
         if existing:
             records.remove(existing)
-        record = existing or film.record()
-        if preferred_date is not None:
-            record["preferred_date"] = validate_date(preferred_date)
+        record = existing or {**film.record(), "any_date": True}
+        _update_alerts(record, alerts)
         # Preserve the original title-derived key for installations predating the watchlist.
         original = base.with_preferences({k: v for k, v in preferences.items() if k != "watchlist"})
         if Film(original.movie_title, original.movie_url).slug == film.slug:

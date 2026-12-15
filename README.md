@@ -220,23 +220,29 @@ The watchlist survives restarts. Existing installations keep their selected film
 when upgrading. Request a fresh list if an old button expires after a restart.
 The catalog's **Now showing** label alone never triggers a ticket alert.
 
-### Choose a show date
+### Choose alerts for a movie
 
-Leave **Preferred show date** blank for **Any date**. To watch a specific day,
-pick it before pressing **Track**, or click the date under a movie title in
-**Overview** or **Watchlist**. Select **Use any date** and **Save date** to clear it.
+In **Overview** or **Watchlist**, click the date under the movie title.
+Choose either alert or both, then select **Save alerts**. You can also choose
+these options in **Add movie** before pressing **Track**.
+
+- **Any date** alerts you when tickets first go on sale for any show date.
+- **Preferred date** alerts you when tickets go on sale for the selected
+  show date in Dhaka, even if you already received an Any date alert.
+
+With both enabled, the same show can trigger two separately labeled messages.
+Each alert retries independently. Changing the preferred date keeps the
+Any date setting and delivery history. Once the date passes, the general
+alert can still run. Existing movies keep their previous settings.
 
 In Telegram, use the slug shown by `/watchlist`.
 
-- `/addmovie dune-part-three 2026-12-18` adds a movie with a date in one step.
-- `/date dune-part-three 2026-12-18` changes an existing movie.
-- `/date dune-part-three any` restores unrestricted monitoring.
-
-Dates refer to showtimes in Dhaka. The tracker alerts as soon as it finds
-online tickets for that day, even if the show is weeks away. Once the date
-passes, choose a new one or clear it. Each specific date and **Any date**
-have separate alert histories. Switching back to a previously alerted choice
-keeps its history. Existing movies start on **Any date** after upgrading.
+- `/addmovie dune-part-three 2026-12-18` adds a movie with both alerts.
+  Append `only` for just the preferred date.
+- `/date dune-part-three 2026-12-18` sets or changes the preferred alert.
+- `/anydate dune-part-three off` leaves only the preferred alert.
+- `/anydate dune-part-three on` enables the general alert.
+- `/date dune-part-three any` returns to Any date only.
 
 ### Commands and access
 
@@ -254,6 +260,7 @@ over outbound HTTPS. Keep webhooks disabled for this bot.
 | `/search Avengers` | Search the catalog by English or Bengali title. |
 | `/watchlist` | List your tracked films with removal buttons. |
 | `/date dune-part-three YYYY-MM-DD`, `/date dune-part-three any` | Set or clear the preferred show date for one movie. |
+| `/anydate dune-part-three on`, `/anydate dune-part-three off` | Enable or disable the general alert. Set a preferred date before disabling it. |
 | `/addmovie avengers-doomsday`, `/removemovie avengers-doomsday` | Add or remove a film by slug or official URL. |
 | `/status`, `/check` | Show the latest results or check the entire watchlist. |
 | `/settings`, `/help` | Show current preferences or the command menu. |

@@ -11,10 +11,10 @@ def build_message(s: Settings, to: str, branches) -> EmailMessage:
     first = branches[0]
     tag = " (PRIMARY)" if first.is_primary else ""
     msg = EmailMessage()
-    msg["Subject"] = f"TICKETS LIVE: {s.movie_title} at {first.name}{tag}"
+    msg["Subject"] = f"[{s.alert_label}] Tickets live · {s.movie_title} at {first.name}{tag}"
     msg["From"] = s.email_from
     msg["To"] = to
-    lines = [f"Tickets for {s.movie_title} are now LIVE:\n"]
+    lines = [s.alert_label, f"Tickets for {s.movie_title} are now LIVE:\n"]
     rows = []
     for b in branches:
         star = " [PRIMARY]" if b.is_primary else ""
@@ -27,7 +27,7 @@ def build_message(s: Settings, to: str, branches) -> EmailMessage:
     msg.set_content("\n".join(lines))
     msg.add_alternative(
         f"<div style='font-family:Arial,sans-serif'><h2>&#127903; {escape(s.movie_title)} "
-        f"tickets are LIVE</h2><ul>{''.join(rows)}</ul>"
+        f"tickets are LIVE</h2><p>{escape(s.alert_label)}</p><ul>{''.join(rows)}</ul>"
         "<p>Book fast - shows can sell out in minutes.</p></div>", subtype="html")
     return msg
 

@@ -26,6 +26,11 @@ def _tokens(title: str) -> list[str]:
     ]
 
 
+def any_date_enabled(record: dict) -> bool:
+    # Before independent alerts, a saved date meant preferred-only.
+    return record.get("any_date", not record.get("preferred_date"))
+
+
 @dataclass(frozen=True)
 class Settings:
     movie_title: str
@@ -52,6 +57,15 @@ class Settings:
     telegram_admin_id: int | None = None
     telegram_alerts: bool = True
     preferred_date: str | None = None
+    any_date: bool = True
+
+    @property
+    def alert_dates(self) -> list[str | None]:
+        return ([None] if self.any_date else []) + ([self.preferred_date] if self.preferred_date else [])
+
+    @property
+    def alert_label(self) -> str:
+        return " + ".join(f"Preferred date · {day}" if day else "Any date" for day in self.alert_dates)
 
     @property
     def telegram_enabled(self) -> bool:
@@ -65,7 +79,7 @@ class Settings:
             first = preferences["watchlist"][0]
             changes.update(movie_title=first["movie_title"], movie_url=first["movie_url"],
                            movie_key=first["movie_key"], movie_tokens=_tokens(first["movie_title"]),
-                           preferred_date=first.get("preferred_date"))
+                           preferred_date=first.get("preferred_date"), any_date=any_date_enabled(first))
         elif "movie_title" in changes:
             changes["movie_tokens"] = _tokens(changes["movie_title"])
             changes["movie_key"] = "-".join(changes["movie_tokens"])
@@ -73,7 +87,7 @@ class Settings:
 
     def movie_record(self) -> dict:
         return {"movie_title": self.movie_title, "movie_url": self.movie_url,
-                "movie_key": self.movie_key, "preferred_date": self.preferred_date}
+                "movie_key": self.movie_key, "preferred_date": self.preferred_date, "any_date": self.any_date}
 
     def watched(self, preferences: dict) -> list["Settings"]:
         current = self.with_preferences(preferences)
@@ -83,7 +97,7 @@ class Settings:
         return [
             replace(current, movie_title=m["movie_title"], movie_url=m["movie_url"],
                     movie_key=m["movie_key"], movie_tokens=_tokens(m["movie_title"]),
-                    preferred_date=m.get("preferred_date"))
+                    preferred_date=m.get("preferred_date"), any_date=any_date_enabled(m))
             for m in preferences["watchlist"]
         ]
 
